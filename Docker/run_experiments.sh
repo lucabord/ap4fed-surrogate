@@ -8,11 +8,13 @@ set -e
 N_RUNS=${1:-5}
 START_ID=${2:-2}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PERF_DIR="$SCRIPT_DIR/performance"
+# Docker deve girare dalla cartella AP4Fed originale (ha data/ con FashionMNIST)
+DOCKER_DIR="/Users/lucab/Desktop/THESIS/AP4Fed/AP4Fed/Docker"
+PERF_DIR="$DOCKER_DIR/performance"
 EXPERIMENTS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/experiments"
 DOCS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/docs"
-COMPOSE_FILE="$SCRIPT_DIR/docker-compose.dynamic.voting-based.yml"
-CONFIG_FILE="$SCRIPT_DIR/configuration/config.json"
+COMPOSE_FILE="$DOCKER_DIR/docker-compose.dynamic.voting-based.yml"
+CONFIG_FILE="$DOCKER_DIR/configuration/config.json"
 LOG_FILE="$SCRIPT_DIR/run_experiments.log"
 
 # Legge la configurazione corrente dal config.json
@@ -42,7 +44,7 @@ if ! docker info > /dev/null 2>&1; then
     exit 1
 fi
 
-cd "$SCRIPT_DIR"
+cd "$DOCKER_DIR"
 
 for i in $(seq 0 $((N_RUNS - 1))); do
     EXP_ID=$((START_ID + i))
@@ -128,7 +130,7 @@ MDEOF
         cd "$EXPERIMENTS_DIR/.."
         git add "experiments/$EXP_NAME" "docs/$EXP_NAME.md" >> "$LOG_FILE" 2>&1
         git commit -m "$EXP_NAME: Val F1=$FINAL_F1, avg agent time ${AVG_AGENT}s" >> "$LOG_FILE" 2>&1
-        cd "$SCRIPT_DIR"
+        cd "$DOCKER_DIR"
 
         echo "Salvato e committato: $EXP_NAME" | tee -a "$LOG_FILE"
     else
