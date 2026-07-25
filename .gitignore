@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Docker/data/
+Docker/performance/
+Docker/logs/
+Docker/model_weights/
+*.egg-info/
+.env
