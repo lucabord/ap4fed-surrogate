@@ -8,8 +8,7 @@ set -e
 N_RUNS=${1:-5}
 START_ID=${2:-2}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# Docker deve girare dalla cartella AP4Fed originale (ha data/ con FashionMNIST)
-DOCKER_DIR="/Users/lucab/Desktop/THESIS/AP4Fed/AP4Fed/Docker"
+DOCKER_DIR="$SCRIPT_DIR"
 PERF_DIR="$DOCKER_DIR/performance"
 EXPERIMENTS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/experiments"
 DOCS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/docs"
