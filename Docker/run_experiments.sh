@@ -8,10 +8,10 @@ set -e
 N_RUNS=${1:-5}
 START_ID=${2:-2}
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-DOCKER_DIR="/Users/lucab/Desktop/THESIS/AP4Fed/AP4Fed/Docker"
+DOCKER_DIR="/Users/paolomenegale/thesis/ap4fed-surrogate/Docker"
 PERF_DIR="$DOCKER_DIR/performance"
-EXPERIMENTS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/experiments"
-DOCS_DIR="/Users/lucab/Desktop/THESIS/thesis-experiments/docs"
+EXPERIMENTS_DIR="/Users/paolomenegale/thesis/thesis-experiments/experiments"
+DOCS_DIR="/Users/paolomenegale/thesis/thesis-experiments/docs"
 COMPOSE_FILE="$DOCKER_DIR/docker-compose.dynamic.voting-based.yml"
 CONFIG_FILE="$DOCKER_DIR/configuration/config.json"
 LOG_FILE="$SCRIPT_DIR/run_experiments.log"
