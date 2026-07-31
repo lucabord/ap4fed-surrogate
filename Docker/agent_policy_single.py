@@ -42,10 +42,13 @@ class SingleAgentPolicyMixin:
                 agg,
                 ap_prev,
                 self.sa_ollama_urls,
+                # Gives the call function access to the shared metrics recorder.
                 metrics_sink=self,
+                # Associates the agent call with the current FL round.
                 round_id=current_round,
             )
         except Exception:
+            # Preserve the original configuration if the agent call fails.
             return copy.deepcopy(base_config), logs
 
         prev_cs  = "✅" if ap_prev.get("client_selector") == "ON" else "❌"

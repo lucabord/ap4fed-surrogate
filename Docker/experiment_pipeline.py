@@ -105,10 +105,11 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str) -> dict:
     if any(row["Experiment ID"] != experiment_id or row["Run ID"] != run_id for row in rows):
         raise RuntimeError(f"{run_id}: experiment/run identifiers do not match")
     failed = sum(not truthy(row["Agent Success"]) for row in rows)
-    if failed:
-        raise RuntimeError(f"{run_id}: {failed} agent calls failed")
     return {
         "agent_calls": len(rows),
+        "successful_agent_calls": len(rows) - failed,
+        "failed_agent_calls": failed,
+        "agent_calls_all_successful": failed == 0,
         "prompt_tokens": sum(int(float(row["Prompt Tokens"] or 0)) for row in rows),
         "completion_tokens": sum(int(float(row["Completion Tokens"] or 0)) for row in rows),
         "total_tokens": sum(int(float(row["Total Tokens"] or 0)) for row in rows),
@@ -123,10 +124,16 @@ def write_average(modality_dir: Path, summaries: list[dict]) -> None:
     numeric = defaultdict(list)
     for summary in summaries:
         for key, value in summary.items():
-            if isinstance(value, (int, float)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
                 numeric[key].append(float(value))
     payload = {
-        "successful_runs": len(summaries),
+        "completed_runs": len(summaries),
+        "runs_with_all_agent_calls_successful": sum(
+            bool(summary["agent_calls_all_successful"]) for summary in summaries
+        ),
+        "runs_with_agent_failures": sum(
+            not bool(summary["agent_calls_all_successful"]) for summary in summaries
+        ),
         "averages": {key: sum(values) / len(values) for key, values in numeric.items()},
         "per_run": summaries,
     }

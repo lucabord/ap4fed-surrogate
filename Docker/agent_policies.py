@@ -17,6 +17,9 @@ class AgentPolicyMixin(
     DebateAgentPolicyMixin,
 ):
     def _init_agent_metrics(self) -> None:
+        """Initialize the in-memory buffer used to collect agent metrics."""
+        
+        # Creata the buffer only once, preserving metrcis already collected
         if not hasattr(self, "_agent_metrics_rows"):
             self._agent_metrics_rows = []
 
@@ -38,6 +41,8 @@ class AgentPolicyMixin(
         timestamp_start: Optional[str] = None,
         timestamp_end: Optional[str] = None,
     ) -> None:
+        """Add the telemetry of one agent call to the in-memory buffer."""
+
         self._init_agent_metrics()
         timestamp_start = timestamp_start or datetime.now(timezone.utc).isoformat()
         timestamp_end = timestamp_end or timestamp_start
@@ -63,6 +68,7 @@ class AgentPolicyMixin(
         )
 
     def _flush_agent_metrics(self, current_round: Optional[int] = None) -> None:
+            """Write the buffered agent metrics to the experiment CSV."""
         self._init_agent_metrics()
         if not getattr(self, "_agent_metrics_rows", None):
             return

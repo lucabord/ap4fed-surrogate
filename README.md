@@ -314,17 +314,23 @@ AP4FED_GLOBAL_SEED
 
 ## Validazione automatica
 
-Una run viene considerata valida solamente se:
+Una run viene considerata strutturalmente valida solamente se:
 
 - esiste `FLwithAP_performance_metrics.csv`;
 - esiste `FLwithAP_agent_metrics.csv`;
 - il CSV dell'agente contiene tutti i campi obbligatori;
 - il CSV contiene almeno una chiamata;
 - `Experiment ID` e `Run ID` coincidono con la run corrente;
-- tutte le righe hanno `Agent Success=true`.
 
-Se un controllo fallisce, la pipeline termina, scrive `status: failed` nel
-manifest e non genera il commit automatico dei risultati.
+Se uno di questi controlli strutturali fallisce, la pipeline termina, scrive
+`status: failed` nel manifest e non genera il commit automatico dei risultati.
+
+Una chiamata con `Agent Success=false`, invece, non interrompe la campagna. Il
+comportamento resta coerente con AP4Fed originale: la policy applica il proprio
+fallback (per esempio `Majority kept` nella voting-based), la chiamata fallita
+rimane visibile nel CSV e la pipeline procede con i round e le run successive.
+Il riepilogo indica esplicitamente il numero di chiamate fallite e quante run
+hanno avuto almeno un errore agente.
 
 ## Riepilogo medio
 
@@ -334,9 +340,11 @@ Al termine delle 10 run di ciascuna modalità viene creato:
 <modalità>/average/summary.json
 ```
 
-Il riepilogo attuale contiene, per ogni run e come media sulle run valide:
+Il riepilogo attuale contiene, per ogni run completata e come media sulle run:
 
 - numero di chiamate agli agenti;
+- numero di chiamate riuscite e fallite;
+- indicazione se tutte le chiamate della run sono riuscite;
 - prompt token;
 - completion token;
 - token totali;
