@@ -35,7 +35,15 @@ class SingleAgentPolicyMixin:
         mode = _sa_mode_from_policy(self.policy)
         try:
             decisions, rationale = _sa_generate_with_retry(
-                self.sa_model, mode, base_config, last_round, agg, ap_prev, self.sa_ollama_urls
+                self.sa_model,
+                mode,
+                base_config,
+                last_round,
+                agg,
+                ap_prev,
+                self.sa_ollama_urls,
+                metrics_sink=self,
+                round_id=current_round,
             )
         except Exception:
             return copy.deepcopy(base_config), logs

@@ -67,8 +67,27 @@ class RoleAgentPolicyMixin:
                     prompt,
                     self.sa_ollama_urls,
                     force_json=True,
-                    options={"temperature": temp, "top_p": 0.95, "num_ctx": 8192}
+                    options={"temperature": temp, "top_p": 0.95, "num_ctx": 8192},
+                    return_metadata=True,
                 )
+                if isinstance(raw, dict):
+                    self._record_agent_metric(
+                        round_id=current_round,
+                        policy="role",
+                        role=key_focus,
+                        agent_id=1 if label == "CS" else 2 if label == "MC" else 3,
+                        model=MODEL,
+                        prompt_tokens=int((raw.get("usage") or {}).get("prompt_tokens", 0) or 0),
+                        completion_tokens=int((raw.get("usage") or {}).get("completion_tokens", 0) or 0),
+                        total_tokens=int((raw.get("usage") or {}).get("total_tokens", 0) or 0),
+                        latency_ms=raw.get("latency_ms"),
+                        success=bool(raw.get("success", True)),
+                        retry_count=0,
+                        rationale_length=len(str(raw.get("content") or "").strip()),
+                        timestamp_start=raw.get("timestamp_start"),
+                        timestamp_end=raw.get("timestamp_end"),
+                    )
+                    raw = raw.get("content", "")
                 d_i, r_i, _ = _sa_parse_output(raw)
                 d_i = d_i or {}
                 r_i = (r_i or "").strip()

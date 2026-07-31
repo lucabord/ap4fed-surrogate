@@ -42,6 +42,8 @@ class VotingAgentPolicyMixin:
                     ap_prev,
                     self.sa_ollama_urls,
                     options={"temperature": t, "top_p": 0.95, "num_ctx": 8192},
+                    metrics_sink=self,
+                    round_id=current_round,
                 )
                 agent_decisions.append(d_i or {})
                 agent_rationales.append((r_i or "").strip())

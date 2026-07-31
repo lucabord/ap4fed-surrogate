@@ -17,3 +17,7 @@ RATIONALE_CSV_FILE = os.environ.get(
     "AP4FED_RATIONALE_CSV_FILE",
     os.path.join(PERFORMANCE_DIR, "FLwithAP_adaptation_rationales.csv"),
 )
+AGENT_METRICS_CSV_FILE = os.environ.get(
+    "AP4FED_AGENT_METRICS_CSV_FILE",
+    os.path.join(PERFORMANCE_DIR, "FLwithAP_agent_metrics.csv"),
+)

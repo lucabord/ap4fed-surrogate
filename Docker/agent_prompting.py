@@ -419,16 +419,51 @@ def _sa_build_prompt(mode: str, config, round_idx, agg, ap_prev):
     
     return instructions + (rag or "") + "## Decision\n"
 
-def _sa_generate_with_retry(model_name: str, mode: str, config, last_round, agg, ap_prev, base_urls: List[str], options: dict = None):
+def _sa_generate_with_retry(
+    model_name: str,
+    mode: str,
+    config,
+    last_round,
+    agg,
+    ap_prev,
+    base_urls: List[str],
+    options: dict = None,
+    metrics_sink=None,
+    round_id: int = None,
+):
     build_prompt = _runtime_attr("_sa_build_prompt", _sa_build_prompt)
     call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
     parse_output = _runtime_attr("_sa_parse_output", _sa_parse_output)
     p = build_prompt(mode, config, last_round, agg, ap_prev)
-    raw = call_ollama(
-        model_name, p, base_urls,
+    response = call_ollama(
+        model_name,
+        p,
+        base_urls,
         force_json=True,
-        options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192})
+        options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192}),
+        return_metadata=True,
     )
+    if isinstance(response, dict):
+        raw = response.get("content", "")
+        usage = response.get("usage") or {}
+        if metrics_sink is not None:
+            metrics_sink._record_agent_metric(
+                round_id=round_id if round_id is not None else last_round,
+                policy=mode,
+                role="agent",
+                model=model_name,
+                prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+                total_tokens=int(usage.get("total_tokens", 0) or 0),
+                latency_ms=response.get("latency_ms"),
+                success=bool(response.get("success", True)),
+                retry_count=0,
+                rationale_length=0,
+                timestamp_start=response.get("timestamp_start"),
+                timestamp_end=response.get("timestamp_end"),
+            )
+    else:
+        raw = response
     d1, r1, _ = parse_output(raw)
     return d1, r1
 

@@ -1,3 +1,9 @@
+import csv
+import os
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from adaptation_settings import AGENT_METRICS_CSV_FILE
 from agent_policy_debate import DebateAgentPolicyMixin
 from agent_policy_role import RoleAgentPolicyMixin
 from agent_policy_single import SingleAgentPolicyMixin
@@ -10,4 +16,84 @@ class AgentPolicyMixin(
     RoleAgentPolicyMixin,
     DebateAgentPolicyMixin,
 ):
-    pass
+    def _init_agent_metrics(self) -> None:
+        if not hasattr(self, "_agent_metrics_rows"):
+            self._agent_metrics_rows = []
+
+    def _record_agent_metric(
+        self,
+        *,
+        round_id: Optional[int],
+        policy: str,
+        role: str,
+        agent_id: Optional[int] = None,
+        model: Optional[str] = None,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        latency_ms: Optional[float] = None,
+        success: bool = True,
+        retry_count: int = 0,
+        rationale_length: int = 0,
+        timestamp_start: Optional[str] = None,
+        timestamp_end: Optional[str] = None,
+    ) -> None:
+        self._init_agent_metrics()
+        timestamp_start = timestamp_start or datetime.now(timezone.utc).isoformat()
+        timestamp_end = timestamp_end or timestamp_start
+        self._agent_metrics_rows.append(
+            {
+                "Experiment ID": os.environ.get("AP4FED_EXPERIMENT_ID") or os.environ.get("EXPERIMENT_ID") or "default_experiment",
+                "FL Round": round_id if round_id is not None else "",
+                "Run ID": os.environ.get("AP4FED_RUN_ID") or os.environ.get("RUN_ID") or "default_run",
+                "Timestamp Start": timestamp_start,
+                "Timestamp End": timestamp_end,
+                "Prompt Tokens": int(prompt_tokens or 0),
+                "Completion Tokens": int(completion_tokens or 0),
+                "Total Tokens": int(total_tokens or 0),
+                "Agent Latency (ms)": round(float(latency_ms or 0.0), 3),
+                "Agent Model": model or "",
+                "Agent Success": bool(success),
+                "Agent Retry Count": int(retry_count or 0),
+                "Agent Role": role or "",
+                "Agent ID": agent_id if agent_id is not None else "",
+                "Policy": policy or "",
+                "Rationale Length": int(rationale_length or 0),
+            }
+        )
+
+    def _flush_agent_metrics(self, current_round: Optional[int] = None) -> None:
+        self._init_agent_metrics()
+        if not getattr(self, "_agent_metrics_rows", None):
+            return
+        agent_metrics_path = os.path.abspath(AGENT_METRICS_CSV_FILE)
+        os.makedirs(os.path.dirname(agent_metrics_path), exist_ok=True)
+        fieldnames = [
+            "Experiment ID",
+            "FL Round",
+            "Run ID",
+            "Timestamp Start",
+            "Timestamp End",
+            "Prompt Tokens",
+            "Completion Tokens",
+            "Total Tokens",
+            "Agent Latency (ms)",
+            "Agent Model",
+            "Agent Success",
+            "Agent Retry Count",
+            "Agent Role",
+            "Agent ID",
+            "Policy",
+            "Rationale Length",
+        ]
+        write_header = not os.path.exists(agent_metrics_path)
+        with open(agent_metrics_path, "a", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            if write_header:
+                writer.writeheader()
+            for row in self._agent_metrics_rows:
+                if current_round is not None and row.get("FL Round") in ("", None):
+                    row = dict(row)
+                    row["FL Round"] = current_round
+                writer.writerow(row)
+        self._agent_metrics_rows = []

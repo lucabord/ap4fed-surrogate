@@ -1,10 +1,19 @@
 import json
 import os
+import time
 import urllib.request
 import urllib.error
-from typing import Optional, Dict, Any
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, Union
 
-def _sa_call_hf(model: str, prompt: str, force_json: bool = True, options: Optional[Dict[str, Any]] = None) -> str:
+
+def _sa_call_hf(
+    model: str,
+    prompt: str,
+    force_json: bool = True,
+    options: Optional[Dict[str, Any]] = None,
+    return_metadata: bool = False,
+) -> Union[str, Dict[str, Any]]:
     """Call the HuggingFace router chat completion endpoint and return the response string.
 
     Parameters
@@ -16,6 +25,9 @@ def _sa_call_hf(model: str, prompt: str, force_json: bool = True, options: Optio
     Requires the `HF_TOKEN` environment variable to be set.
     Returns the content string (or JSON string when `force_json` is satisfied).
     """
+
+    timestamp_start = datetime.now(timezone.utc).isoformat()
+    start_time = time.time()
 
     # get the token from the environment variable HF_TOKEN
     token = os.environ.get("HF_TOKEN")
@@ -55,15 +67,44 @@ def _sa_call_hf(model: str, prompt: str, force_json: bool = True, options: Optio
     try:
         with urllib.request.urlopen(req, timeout=180) as resp:
             out = json.loads(resp.read().decode("utf-8"))
+        success = True
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")
+        success = False
+        latency_ms = int((time.time() - start_time) * 1000)
+        if return_metadata:
+            return {
+                "content": "",
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "latency_ms": latency_ms,
+                "success": success,
+                "model": model,
+                "timestamp_start": timestamp_start,
+                "timestamp_end": datetime.now(timezone.utc).isoformat(),
+            }
         raise RuntimeError(f"HF API error {e.code}: {err_body}")
     except Exception as e:
+        success = False
+        latency_ms = int((time.time() - start_time) * 1000)
+        if return_metadata:
+            return {
+                "content": "",
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "latency_ms": latency_ms,
+                "success": success,
+                "model": model,
+                "timestamp_start": timestamp_start,
+                "timestamp_end": datetime.now(timezone.utc).isoformat(),
+            }
         raise RuntimeError(f"HF API unreachable: {e}")
 
     # check for errors in the response
     if isinstance(out, dict) and "error" in out:
         raise RuntimeError(str(out["error"]))
+
+    usage = {}
+    if isinstance(out, dict):
+        usage = out.get("usage") or {}
 
     # check for the content of the response
     try:
@@ -78,6 +119,25 @@ def _sa_call_hf(model: str, prompt: str, force_json: bool = True, options: Optio
         content = content.strip()
     except (KeyError, IndexError, TypeError):
         content = json.dumps(out)
+
+    usage_metrics = {
+        "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
+        "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+        "total_tokens": int(usage.get("total_tokens", 0) or 0),
+    }
+
+    latency_ms = int((time.time() - start_time) * 1000)
+
+    if return_metadata:
+        return {
+            "content": content,
+            "usage": usage_metrics,
+            "latency_ms": latency_ms,
+            "success": success,
+            "model": model,
+            "timestamp_start": timestamp_start,
+            "timestamp_end": datetime.now(timezone.utc).isoformat(),
+        }
 
     if force_json and content:
         # First, try to parse the whole content as JSON.
