@@ -13,6 +13,7 @@ services:
           cpus: '0.5'
     environment:
       DOCKER_HOST_IP: host.docker.internal
+      HF_TOKEN: ${HF_TOKEN}
       NUM_ROUNDS: ${NUM_ROUNDS}
     networks:
     - flwr_network
@@ -37,6 +38,7 @@ services:
     - server
     environment:
       CLIENT_ID: '1'
+      HF_TOKEN: ${HF_TOKEN}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: '2'
@@ -62,6 +64,7 @@ services:
     - server
     environment:
       CLIENT_ID: '2'
+      HF_TOKEN: ${HF_TOKEN}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: '2'
@@ -87,6 +90,7 @@ services:
     - server
     environment:
       CLIENT_ID: '3'
+      HF_TOKEN: ${HF_TOKEN}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: '2'
@@ -112,6 +116,7 @@ services:
     - server
     environment:
       CLIENT_ID: '4'
+      HF_TOKEN: ${HF_TOKEN}
       NUM_CPUS: '3'
       NUM_RAM: 2g
       NUM_ROUNDS: '2'
@@ -137,6 +142,7 @@ services:
     - server
     environment:
       CLIENT_ID: '5'
+      HF_TOKEN: ${HF_TOKEN}
       NUM_CPUS: '3'
       NUM_RAM: 2g
       NUM_ROUNDS: '2'

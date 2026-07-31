@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import fcntl
 import time
 import urllib.request
 import zlib
@@ -854,8 +855,48 @@ def load_data(client_config, GLOBAL_ROUND_COUNTER, dataset_name_override=None):
                 trainset = cls("./data", split="trainval", download=True, transform=trf)
                 testset = cls("./data", split="test", download=True, transform=trf)
             else:
-                trainset = cls("./data", train=True, download=True, transform=trf)
-                testset = cls("./data", train=False, download=True, transform=trf)
+                data_root = Path(__file__).resolve().parent / "data"
+                lock_path = data_root / f".{DATASET_NAME.lower()}_download.lock"
+                lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+                def _load_with_lock():
+                    with open(lock_path, "w") as lock_file:
+                        fcntl.flock(lock_file, fcntl.LOCK_EX)
+                        try:
+                            return (
+                                cls("./data", train=True, download=True, transform=trf),
+                                cls("./data", train=False, download=True, transform=trf),
+                            )
+                        except Exception as exc:
+                            message = str(exc).lower()
+                            if "file not found or corrupted" not in message and "corrupted" not in message:
+                                raise
+
+                            dataset_root = data_root / DATASET_NAME
+                            raw_root = dataset_root / "raw"
+                            processed_root = dataset_root / "processed"
+                            for folder in (raw_root, processed_root):
+                                if folder.exists():
+                                    for item in folder.iterdir():
+                                        try:
+                                            if item.is_dir():
+                                                for child in item.iterdir():
+                                                    if child.is_file():
+                                                        child.unlink()
+                                                item.rmdir()
+                                            else:
+                                                item.unlink()
+                                        except Exception:
+                                            pass
+
+                            return (
+                                cls("./data", train=True, download=True, transform=trf),
+                                cls("./data", train=False, download=True, transform=trf),
+                            )
+                        finally:
+                            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+                trainset, testset = _load_with_lock()
 
     config_path = os.path.join(os.path.dirname(__file__), 'configuration', 'config.json')
     with open(config_path, 'r') as f:

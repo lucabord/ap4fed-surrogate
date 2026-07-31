@@ -4,7 +4,7 @@
     "clients": 5,
     "clients_per_round": 5,
     "adaptation": "voting",
-    "LLM": "deepseek-r1:8b",
+    "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
     "aggregation_baselines": {
         "enabled": false,
         "policy": "Random",
@@ -42,7 +42,7 @@
             "params": {
                 "selection_strategy": "Resource-Based",
                 "selection_criteria": "CPU",
-                "selection_value": 3
+                "selection_value": 4
             }
         },
         "client_cluster": {
@@ -62,7 +62,7 @@
             "params": {}
         },
         "heterogeneous_data_handler": {
-            "enabled": true,
+            "enabled": false,
             "params": {}
         }
     },

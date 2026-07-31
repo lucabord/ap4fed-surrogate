@@ -5,34 +5,40 @@ Commit di riferimento: main branch, luglio 2026
 
 ---
 
-## 2026-07-25
+## 2026-07-31
 
-### Fix: `Docker/server.py` — tuple unpack da 15 a 16 elementi
-- **File:** `Docker/server.py`, funzione `weighted_average_global()`, riga ~760
-- **Problema:** La funzione costruiva una tupla da 16 elementi (aggiungendo `aggregation_baseline`) ma l'unpack ne aspettava solo 15, causando `ValueError: too many values to unpack (expected 15)` al termine di ogni round.
-- **Fix:** Aggiunto `aggregation_baseline` alla lista di variabili nell'unpack.
+### Allineamento minimo per replica HF
+- **File:** `Docker/agent_prompting.py`
+- **Modifica:** rimosso un residuo a livello modulo che chiamava `_sa_call_hf(model, prompt, ...)` durante l'import, causando `NameError` e fermando il server subito all'avvio.
+- **Effetto:** `agent_prompting.py` ora importa correttamente e usa `hf_client.py` per le chiamate al router HF.
 
-### Fix: `Docker/configuration/config.json` — client_details mancanti
-- **File:** `Docker/configuration/config.json`
-- **Problema:** Il file originale aveva solo 2 `client_details` (client_id 1 e 2) ma il `docker-compose.dynamic.voting-based.yml` definisce 5 container client. La funzione `build_client_partition_map` in `taskA.py` partiziona i dati solo tra i client presenti in `client_details`, lasciando i client 3, 4, 5 senza dati (`num_samples=0`).
-- **Fix:** Aggiunti `client_details` per tutti e 5 i client (client_id 1-5).
+### Ripristino del comportamento ufficiale per l'aggregation manager
+- **File:** `Docker/aggregation_baselines.py`
+- **Modifica:** ripristinata la versione ufficiale del manager delle baselines di aggregazione, con supporto ai baseline Flower previsti dall'upstream.
+- **Effetto:** il server torna ad usare la logica originale di AP4Fed per `FedAvg`, `FedAvgM`, `FedProx`, `FedAdam`, `FedAdagrad`, `FedYogi` e `QFedAvg`.
 
-### Change: `Docker/configuration/config.json` — parametri esperimento
-- `rounds`: 2 → 10
-- `clients`: 2 → 5
-- `clients_per_round`: 2 → 5
-- `adaptation`: `"None"` → `"voting"`
-- `LLM`: `"llama3.2:3b"` → `"deepseek-r1:8b"`
-- `dataset`: `"CIFAR-10"` → `"FashionMNIST"` (già presente nel file originale scaricato)
+### Docker server image
+- **File:** `Docker/Dockerfile.server`
+- **Modifica:** rimosso il copy esplicito di `aggregation_baselines.py` perché il file è già disponibile tramite il mount del volume del repository.
+- **Effetto:** il build del server resta coerente con la struttura del progetto e non introduce duplicazioni inutili.
 
-### Fix: `Docker/docker-compose.dynamic.voting-based.yml` — sleep troppo breve
+### Integrazione HF nel compose voting-based
 - **File:** `Docker/docker-compose.dynamic.voting-based.yml`
-- **Problema:** I client usavano `sleep 5` prima di connettersi al server. Con build Docker veloci (cache hit), tutti i container partono quasi simultaneamente e 5 secondi non bastano per il server ad essere pronto, causando `Connection refused` su tutti i client.
-- **Fix:** `sleep 5` → `sleep 15` per tutti e 5 i client.
+- **Modifica:** aggiunta la variabile `HF_TOKEN` all'ambiente del server e dei client; aumentato `sleep 5` a `sleep 15` per dare più tempo al server di avviarsi prima della connessione dei client.
+- **Effetto:** i container possono chiamare HF e il bootstrap Docker è più robusto quando la build è veloce.
 
----
+### Reroute LLM verso HF
+- **File:** `Docker/ollama_client.py`, `Docker/agent_prompting.py`
+- **Modifica:** la compatibilità con `ollama_client` è stata mantenuta solo come wrapper, ma le chiamate ora delegano a `hf_client.py`; in parallelo `agent_prompting.py` importa il wrapper corretto per evitare il `NameError` su `_sa_call_ollama`.
+- **Effetto:** voting/role/debate/single non cercano più un servizio Ollama esterno e usano HF in modo coerente.
 
-## Modifiche future pianificate
+### Dataset condiviso nel volume Docker
+- **File:** `Docker/taskA.py`
+- **Modifica:** aggiunto un file lock per serializzare il download/estrazione dei dataset torchvision sul volume condiviso `./data`, con retry e pulizia se la cache risulta corrotta.
+- **Effetto:** i 5 client non provano più a scaricare FashionMNIST/MNIST in parallelo sulla stessa cartella, riducendo gli errori `File not found or corrupted` e `invalid literal for int() with base 16: b''`.
 
-- Aggiungere modelli surrogati in `surrogate/` (distillazione, white-box, caching)
-- Script di analisi dei log in `notebooks/`
+### Note residue rispetto all'ufficiale
+- **File:** `Docker/configuration/config.json`
+- **Modifica mantenuta:** configurazione dell'esperimento ancora personalizzata per la replica surrogate (5 client, 10 round, `adaptation: "voting"`, `LLM` HF, `FashionMNIST`, `heterogeneous_data_handler` attivo).
+- **Effetto:** questi valori non sono parte dell'upstream puro, ma servono alla tua esecuzione HF e al setup attuale del surrogate.
+
