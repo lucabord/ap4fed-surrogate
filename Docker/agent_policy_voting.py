@@ -91,7 +91,21 @@ class VotingAgentPolicyMixin:
                 self.sa_ollama_urls,
                 force_json=True,
                 options={"temperature": 0.2, "top_p": 0.9, "num_ctx": 8192},
+                return_metadata=True,
             )
+            if isinstance(raw, dict):
+                usage = raw.get("usage") or {}
+                self._record_agent_metric(
+                    round_id=current_round, policy="voting", role="coordinator",
+                    model=raw.get("model") or COORD_MODEL,
+                    prompt_tokens=usage.get("prompt_tokens", 0),
+                    completion_tokens=usage.get("completion_tokens", 0),
+                    total_tokens=usage.get("total_tokens", 0),
+                    latency_ms=raw.get("latency_ms"), success=raw.get("success", True),
+                    retry_count=0, rationale_length=len(str(raw.get("content") or "")),
+                    timestamp_start=raw.get("timestamp_start"), timestamp_end=raw.get("timestamp_end"),
+                )
+                raw = raw.get("content", "")
             coord_dec, coord_rat, _ = _sa_parse_output(raw)
             import re as _re
 
@@ -112,6 +126,10 @@ class VotingAgentPolicyMixin:
                 else:
                     logs.append("[Coordinator Rationale] (omitted: only decision-like lines)")
         except Exception as e:
+            self._record_agent_metric(
+                round_id=current_round, policy="voting", role="coordinator",
+                model=COORD_MODEL, success=False, retry_count=0,
+            )
             logs.append(f"[Coordinator] LLM consult ERROR: {e!r}. Majority kept.")
         logs.append("")
 

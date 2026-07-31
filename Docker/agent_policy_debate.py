@@ -124,6 +124,10 @@ class DebateAgentPolicyMixin:
                         debate_history_lines.append(f"[Turn {turn} / Agent {i} Rationale] {short_rat}")
 
                 except Exception as e:
+                    self._record_agent_metric(
+                        round_id=current_round, policy="debate", role="agent",
+                        agent_id=i, model=MODEL, success=False, retry_count=0,
+                    )
                     agent_decisions.append({})
                     agent_rationales.append("")
                     logs.append(f"[Debate][Turn {turn}] Agent {i} ERROR: {e!r}")

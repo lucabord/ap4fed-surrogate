@@ -14,6 +14,10 @@ services:
     environment:
       DOCKER_HOST_IP: host.docker.internal
       NUM_ROUNDS: ${NUM_ROUNDS}
+      HF_TOKEN: ${HF_TOKEN}
+      AP4FED_EXPERIMENT_ID: ${AP4FED_EXPERIMENT_ID}
+      AP4FED_RUN_ID: ${AP4FED_RUN_ID}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
     networks:
     - flwr_network
     ports:
@@ -39,7 +43,7 @@ services:
       CLIENT_ID: '1'
       NUM_CPUS: '5'
       NUM_RAM: 2g
-      NUM_ROUNDS: '2'
+      NUM_ROUNDS: ${NUM_ROUNDS}
       SERVER_ADDRESS: server:8080
     labels:
     - type=client
@@ -64,7 +68,7 @@ services:
       CLIENT_ID: '2'
       NUM_CPUS: '5'
       NUM_RAM: 2g
-      NUM_ROUNDS: '2'
+      NUM_ROUNDS: ${NUM_ROUNDS}
       SERVER_ADDRESS: server:8080
     labels:
     - type=client
@@ -89,7 +93,7 @@ services:
       CLIENT_ID: '3'
       NUM_CPUS: '5'
       NUM_RAM: 2g
-      NUM_ROUNDS: '2'
+      NUM_ROUNDS: ${NUM_ROUNDS}
       SERVER_ADDRESS: server:8080
     labels:
     - type=client
@@ -114,7 +118,7 @@ services:
       CLIENT_ID: '4'
       NUM_CPUS: '3'
       NUM_RAM: 2g
-      NUM_ROUNDS: '2'
+      NUM_ROUNDS: ${NUM_ROUNDS}
       SERVER_ADDRESS: server:8080
     labels:
     - type=client
@@ -139,7 +143,7 @@ services:
       CLIENT_ID: '5'
       NUM_CPUS: '3'
       NUM_RAM: 2g
-      NUM_ROUNDS: '2'
+      NUM_ROUNDS: ${NUM_ROUNDS}
       SERVER_ADDRESS: server:8080
     labels:
     - type=client

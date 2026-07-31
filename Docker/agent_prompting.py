@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import re
+import time
 from typing import List
 
 from adaptation_metrics import _sa_aggregate_round
@@ -435,35 +436,54 @@ def _sa_generate_with_retry(
     call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
     parse_output = _runtime_attr("_sa_parse_output", _sa_parse_output)
     p = build_prompt(mode, config, last_round, agg, ap_prev)
-    response = call_ollama(
-        model_name,
-        p,
-        base_urls,
-        force_json=True,
-        options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192}),
-        return_metadata=True,
-    )
-    if isinstance(response, dict):
-        raw = response.get("content", "")
-        usage = response.get("usage") or {}
-        if metrics_sink is not None:
-            metrics_sink._record_agent_metric(
-                round_id=round_id if round_id is not None else last_round,
-                policy=mode,
-                role="agent",
-                model=model_name,
-                prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
-                completion_tokens=int(usage.get("completion_tokens", 0) or 0),
-                total_tokens=int(usage.get("total_tokens", 0) or 0),
-                latency_ms=response.get("latency_ms"),
-                success=bool(response.get("success", True)),
-                retry_count=0,
-                rationale_length=0,
-                timestamp_start=response.get("timestamp_start"),
-                timestamp_end=response.get("timestamp_end"),
+    max_retries = max(0, int(os.environ.get("AGENT_MAX_RETRIES", "2")))
+    response = None
+    for retry_count in range(max_retries + 1):
+        try:
+            response = call_ollama(
+                model_name,
+                p,
+                base_urls,
+                force_json=True,
+                options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192}),
+                return_metadata=True,
             )
-    else:
-        raw = response
+            if not isinstance(response, dict) or not response.get("success", True):
+                raise RuntimeError("Agent call returned an unsuccessful response")
+            raw = response.get("content", "")
+            if not str(raw).strip():
+                raise RuntimeError("Agent call returned empty content")
+            usage = response.get("usage") or {}
+            if metrics_sink is not None:
+                metrics_sink._record_agent_metric(
+                    round_id=round_id if round_id is not None else last_round,
+                    policy=mode,
+                    role="agent",
+                    model=response.get("model") or model_name,
+                    prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                    completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+                    total_tokens=int(usage.get("total_tokens", 0) or 0),
+                    latency_ms=response.get("latency_ms"),
+                    success=True,
+                    retry_count=retry_count,
+                    rationale_length=len(str(raw)),
+                    timestamp_start=response.get("timestamp_start"),
+                    timestamp_end=response.get("timestamp_end"),
+                )
+            break
+        except Exception:
+            if retry_count >= max_retries:
+                if metrics_sink is not None:
+                    metrics_sink._record_agent_metric(
+                        round_id=round_id if round_id is not None else last_round,
+                        policy=mode,
+                        role="agent",
+                        model=model_name,
+                        success=False,
+                        retry_count=retry_count,
+                    )
+                raise
+            time.sleep(min(2 ** retry_count, 4))
     d1, r1, _ = parse_output(raw)
     return d1, r1
 

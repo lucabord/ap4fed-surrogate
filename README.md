@@ -24,3 +24,32 @@ Vedi `StepByStep/Guida_Setup_e_Replica.md` per la guida completa.
 ## Modifiche rispetto all'originale
 
 Vedi `CHANGELOG.md`.
+
+## Pipeline degli esperimenti
+
+Ogni esperimento deve partire da un branch dedicato creato da `final_configuration`:
+
+```bash
+git switch final_configuration
+git switch -c experiment/EXP002_nome-esperimento
+```
+
+Prima di consumare risorse, validare entrambe le configurazioni:
+
+```bash
+python3 Docker/experiment_pipeline.py EXP002_nome-esperimento \
+  --results-repo /percorso/thesis-experiments --dry-run
+```
+
+La campagna completa esegue 10 run su testo e 10 su immagini, controlla tutti gli
+output e crea `testo/run_01..10`, `immagine/run_01..10` e i rispettivi riepiloghi
+`average/summary.json`:
+
+```bash
+HF_TOKEN=... python3 Docker/experiment_pipeline.py EXP002_nome-esperimento \
+  --results-repo /percorso/thesis-experiments --commit-results
+```
+
+Il codice dell'esperimento va committato sul branch di `ap4fed-surrogate` prima
+della campagna. I risultati vengono committati in `thesis-experiments` soltanto
+se entrambe le modalità e tutte le 10 run superano la validazione.

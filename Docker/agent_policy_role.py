@@ -132,6 +132,11 @@ class RoleAgentPolicyMixin:
                 logs.append("")
 
             except Exception as e:
+                self._record_agent_metric(
+                    round_id=current_round, policy="role", role=key_focus,
+                    agent_id=1 if label == "CS" else 2 if label == "MC" else 3,
+                    model=MODEL, success=False, retry_count=0,
+                )
                 if key_focus == "client_selector":
                     specialist[key_focus] = {"client_selector": prev_cs, "message_compressor": prev_mc, "heterogeneous_data_handler": prev_hdh}
                 elif key_focus == "message_compressor":

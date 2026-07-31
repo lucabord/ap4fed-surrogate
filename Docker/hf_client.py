@@ -27,7 +27,7 @@ def _sa_call_hf(
     """
 
     timestamp_start = datetime.now(timezone.utc).isoformat()
-    start_time = time.time()
+    start_time = time.perf_counter()
 
     # get the token from the environment variable HF_TOKEN
     token = os.environ.get("HF_TOKEN")
@@ -71,31 +71,8 @@ def _sa_call_hf(
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")
         success = False
-        latency_ms = int((time.time() - start_time) * 1000)
-        if return_metadata:
-            return {
-                "content": "",
-                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                "latency_ms": latency_ms,
-                "success": success,
-                "model": model,
-                "timestamp_start": timestamp_start,
-                "timestamp_end": datetime.now(timezone.utc).isoformat(),
-            }
         raise RuntimeError(f"HF API error {e.code}: {err_body}")
     except Exception as e:
-        success = False
-        latency_ms = int((time.time() - start_time) * 1000)
-        if return_metadata:
-            return {
-                "content": "",
-                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                "latency_ms": latency_ms,
-                "success": success,
-                "model": model,
-                "timestamp_start": timestamp_start,
-                "timestamp_end": datetime.now(timezone.utc).isoformat(),
-            }
         raise RuntimeError(f"HF API unreachable: {e}")
 
     # check for errors in the response
@@ -126,7 +103,7 @@ def _sa_call_hf(
         "total_tokens": int(usage.get("total_tokens", 0) or 0),
     }
 
-    latency_ms = int((time.time() - start_time) * 1000)
+    latency_ms = (time.perf_counter() - start_time) * 1000
 
     if return_metadata:
         return {
