@@ -1,7 +1,6 @@
 # AP4Fed Surrogate
 
-Fork di [AP4Fed](https://github.com/IvanComp/AP4Fed) usato per la tesi magistrale
-sui modelli surrogati per agenti LLM in Federated Learning.
+Fork di [AP4Fed](https://github.com/IvanComp/AP4Fed) usato per la tesi magistrale sui modelli surrogati per agenti LLM in Federated Learning.
 
 L'obiettivo è confrontare gli agenti LLM completi con meccanismi più leggeri
 (distillation, modelli white-box e caching) verificando decision agreement,
