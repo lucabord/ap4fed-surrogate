@@ -34,6 +34,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--modalities", nargs="+", choices=("testo", "immagine"), default=("testo", "immagine"))
     parser.add_argument("--config-dir", type=Path, default=HERE / "experiment_configs")
     parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Keep valid completed runs and continue from missing runs",
+    )
     parser.add_argument("--commit-results", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
@@ -120,7 +125,7 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str) -> dict:
 
 def write_average(modality_dir: Path, summaries: list[dict]) -> None:
     average_dir = modality_dir / "average"
-    average_dir.mkdir()
+    average_dir.mkdir(exist_ok=True)
     numeric = defaultdict(list)
     for summary in summaries:
         for key, value in summary.items():
@@ -145,7 +150,8 @@ def main() -> int:
     if args.runs != 10:
         raise ValueError("The thesis protocol requires exactly 10 runs")
     experiment_root = args.results_repo.resolve() / "experiments" / args.experiment_id
-    if experiment_root.exists():
+    experiment_exists = experiment_root.exists()
+    if experiment_exists and not args.resume:
         raise FileExistsError(f"Refusing to overwrite existing experiment: {experiment_root}")
     configs = {m: args.config_dir / f"{m}.json" for m in args.modalities}
     for modality, path in configs.items():
@@ -158,24 +164,52 @@ def main() -> int:
         raise RuntimeError("HF_TOKEN is required")
 
     original_config = CONFIG_PATH.read_bytes()
-    experiment_root.mkdir(parents=True)
-    manifest = {
-        "experiment_id": args.experiment_id,
-        "started_at": datetime.now(timezone.utc).isoformat(),
-        "runs_per_modality": args.runs,
-        "modalities": list(args.modalities),
-    }
+    experiment_root.mkdir(parents=True, exist_ok=args.resume)
+    manifest_path = experiment_root / "manifest.json"
+    if args.resume and manifest_path.exists():
+        manifest = load_json(manifest_path)
+        if manifest.get("experiment_id") != args.experiment_id:
+            raise RuntimeError(
+                f"Manifest experiment_id does not match {args.experiment_id}: {manifest_path}"
+            )
+        manifest.setdefault("resumed_at", []).append(datetime.now(timezone.utc).isoformat())
+    else:
+        manifest = {
+            "experiment_id": args.experiment_id,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "runs_per_modality": args.runs,
+            "modalities": list(args.modalities),
+        }
+    manifest["status"] = "running"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     try:
         for modality, config_source in configs.items():
             config = load_json(config_source)
             compose = compose_for(config)
             modality_dir = experiment_root / modality
-            modality_dir.mkdir()
+            modality_dir.mkdir(exist_ok=args.resume)
             summaries = []
+            build_pending = not args.skip_build
             for number in range(1, args.runs + 1):
                 run_id = f"run_{number:02d}"
                 run_dir = modality_dir / run_id
                 log_path = modality_dir / f".{run_id}.log"
+                if run_dir.exists():
+                    try:
+                        summary = validate_run(run_dir, args.experiment_id, run_id)
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Cannot resume: {modality}/{run_id} exists but is incomplete "
+                            f"or corrupt ({exc}). Delete it before retrying: {run_dir}"
+                        ) from exc
+                    summaries.append({"run_id": run_id, **summary})
+                    print(f"resume: keeping completed {modality}/{run_id}")
+                    continue
+                if args.resume and log_path.exists():
+                    raise RuntimeError(
+                        f"Cannot resume: partial log exists for {modality}/{run_id}. "
+                        f"Delete it before retrying: {log_path}"
+                    )
                 if PERFORMANCE_DIR.exists():
                     shutil.rmtree(PERFORMANCE_DIR)
                 shutil.copy2(config_source, CONFIG_PATH)
@@ -187,8 +221,9 @@ def main() -> int:
                     "NUM_ROUNDS": str(config["rounds"]),
                 })
                 command = ["docker", "compose", "-f", str(compose), "up"]
-                if number == 1 and not args.skip_build:
+                if build_pending:
                     command.append("--build")
+                    build_pending = False
                 try:
                     run_command(command, env, log_path)
                 finally:
@@ -199,11 +234,11 @@ def main() -> int:
             write_average(modality_dir, summaries)
         manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
         manifest["status"] = "success"
-        (experiment_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     except Exception:
         manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
         manifest["status"] = "failed"
-        (experiment_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         raise
     finally:
         CONFIG_PATH.write_bytes(original_config)

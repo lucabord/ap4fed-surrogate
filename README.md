@@ -276,9 +276,22 @@ thesis-experiments/
 
 La pipeline non sovrascrive una directory `experiments/<experiment_id>` già
 esistente. Questo protegge i risultati, ma significa che una campagna interrotta
-non viene ripresa automaticamente. Prima di rilanciarla occorre ispezionare la
-cartella parziale, conservarla o rinominarla e scegliere consapevolmente come
-procedere.
+può essere ripresa con `--resume`. La pipeline valida ogni `run_XX` già
+presente, conserva le run complete e avvia quelle mancanti. Se una cartella di
+run esiste ma è incompleta o corrotta, la ripresa si interrompe e indica la
+cartella che l'utente deve ispezionare ed eliminare prima di riprovare.
+
+Esempio:
+
+```bash
+python3 Docker/experiment_pipeline.py EXP001_C1_REPLICATE_SETUP_V3 \
+  --results-repo ../thesis-experiments \
+  --resume
+```
+
+`--resume` non sovrascrive mai una run esistente: la salta se è valida e si
+ferma se è corrotta. Sono considerate complete solo le run che superano gli
+stessi controlli strutturali usati al termine di una normale esecuzione.
 
 ## Metriche dell'agente
 
@@ -465,7 +478,8 @@ docker info
 
 Esiste già `thesis-experiments/experiments/<experiment_id>`. La pipeline non la
 cancella. Ispezionarla e usare un nuovo ID, oppure rinominare/conservare
-manualmente la campagna parziale prima di riprovare.
+manualmente la campagna parziale prima di riprovare, oppure usare `--resume`
+per conservare le run complete e continuare da quelle mancanti.
 
 ### Configurazione rifiutata
 
