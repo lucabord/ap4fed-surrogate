@@ -19,7 +19,7 @@ class AgentPolicyMixin(
     def _init_agent_metrics(self) -> None:
         """Initialize the in-memory buffer used to collect agent metrics."""
         
-        # Creata the buffer only once, preserving metrcis already collected
+        # Create the buffer only once, preserving metrics already collected
         if not hasattr(self, "_agent_metrics_rows"):
             self._agent_metrics_rows = []
 
@@ -66,9 +66,9 @@ class AgentPolicyMixin(
                 "Rationale Length": int(rationale_length or 0),
             }
         )
-
+        
     def _flush_agent_metrics(self, current_round: Optional[int] = None) -> None:
-            """Write the buffered agent metrics to the experiment CSV."""
+        """Write the buffered agent metrics to the experiment CSV."""
         self._init_agent_metrics()
         if not getattr(self, "_agent_metrics_rows", None):
             return
