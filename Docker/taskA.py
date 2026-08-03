@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+# THESIS CHANGE: serialize downloads to the Docker-shared dataset volume.
 import fcntl
 import time
 import urllib.request
@@ -855,6 +856,9 @@ def load_data(client_config, GLOBAL_ROUND_COUNTER, dataset_name_override=None):
                 trainset = cls("./data", split="trainval", download=True, transform=trf)
                 testset = cls("./data", split="test", download=True, transform=trf)
             else:
+                # THESIS CHANGE: all five containers share ``./data``. A file
+                # lock prevents concurrent torchvision downloads from corrupting it;
+                # a corrupted cache is cleaned once and downloaded again.
                 data_root = Path(__file__).resolve().parent / "data"
                 lock_path = data_root / f".{DATASET_NAME.lower()}_download.lock"
                 lock_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,3 +1,10 @@
+"""THESIS-ONLY FILE: Hugging Face inference adapter with call telemetry.
+
+The original AP4Fed Docker workflow talks to Ollama. This fork uses the HF
+router and returns token counts, UTC timestamps, latency, and model metadata to
+the policy layer when ``return_metadata`` is enabled.
+"""
+
 import json
 import os
 import time

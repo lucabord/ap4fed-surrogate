@@ -3,6 +3,8 @@ import json
 import os
 from typing import Dict, List, Tuple
 
+# THESIS CHANGE: debate calls request HF metadata and record one telemetry row
+# per agent/turn, including a failure row when a call raises an exception.
 
 class DebateAgentPolicyMixin:
     def _decide_debate(self, base_config: Dict, current_round: int) -> Tuple[Dict, List[str]]:

@@ -3,6 +3,8 @@ import json
 import os
 from typing import Dict, List, Tuple
 
+# THESIS CHANGE: role-based calls request HF metadata and record the specialist
+# identity, token usage, timestamps, latency, and outcome.
 
 class RoleAgentPolicyMixin:
     def _decide_role(self, base_config: Dict, current_round: int) -> Tuple[Dict, List[str]]:

@@ -1,3 +1,5 @@
+# THESIS CHANGE: the upstream mixin only combines policies. This fork also
+# buffers and persists per-agent telemetry required by the thesis protocol.
 import csv
 import os
 from datetime import datetime, timezone
@@ -16,6 +18,8 @@ class AgentPolicyMixin(
     RoleAgentPolicyMixin,
     DebateAgentPolicyMixin,
 ):
+    # THESIS CHANGE: all methods below belong to the telemetry extension and
+    # are shared by single, voting, role-based, and debate-based policies.
     def _init_agent_metrics(self) -> None:
         """Initialize the in-memory buffer used to collect agent metrics."""
         

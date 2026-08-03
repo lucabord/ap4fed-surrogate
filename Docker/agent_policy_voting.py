@@ -3,6 +3,8 @@ import json
 import os
 from typing import Dict, List, Tuple
 
+# THESIS CHANGE: voting records the three voters and coordinator separately so
+# per-call costs and failures remain observable in experiment outputs.
 
 class VotingAgentPolicyMixin:
     def _decide_voting(self, base_config: Dict, current_round: int) -> Tuple[Dict, List[str]]:

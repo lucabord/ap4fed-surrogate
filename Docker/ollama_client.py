@@ -1,3 +1,9 @@
+"""THESIS CHANGE: preserve the upstream Ollama interface while routing to HF.
+
+Keeping this adapter avoids invasive changes in the policy modules. ``base_urls``
+is intentionally ignored because inference is performed by the HF router.
+"""
+
 from typing import List
 
 from hf_client import _sa_call_hf

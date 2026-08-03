@@ -1,6 +1,8 @@
 networks:
   flwr_network:
     driver: bridge
+# THESIS CHANGE: the server receives HF credentials plus experiment identity;
+# every client receives the run seed so data loading and training are repeatable.
 services:
   server:
     build:
@@ -42,6 +44,7 @@ services:
     environment:
       CLIENT_ID: '1'
       HF_TOKEN: ${HF_TOKEN}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: ${NUM_ROUNDS}
@@ -68,6 +71,7 @@ services:
     environment:
       CLIENT_ID: '2'
       HF_TOKEN: ${HF_TOKEN}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: ${NUM_ROUNDS}
@@ -94,6 +98,7 @@ services:
     environment:
       CLIENT_ID: '3'
       HF_TOKEN: ${HF_TOKEN}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
       NUM_CPUS: '5'
       NUM_RAM: 2g
       NUM_ROUNDS: ${NUM_ROUNDS}
@@ -120,6 +125,7 @@ services:
     environment:
       CLIENT_ID: '4'
       HF_TOKEN: ${HF_TOKEN}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
       NUM_CPUS: '3'
       NUM_RAM: 2g
       NUM_ROUNDS: ${NUM_ROUNDS}
@@ -146,6 +152,7 @@ services:
     environment:
       CLIENT_ID: '5'
       HF_TOKEN: ${HF_TOKEN}
+      AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
       NUM_CPUS: '3'
       NUM_RAM: 2g
       NUM_ROUNDS: ${NUM_ROUNDS}

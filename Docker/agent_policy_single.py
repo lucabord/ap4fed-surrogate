@@ -3,6 +3,8 @@ import json
 import os
 from typing import Dict, List, Tuple
 
+# THESIS CHANGE: single-agent calls pass the shared telemetry sink and FL round
+# to the retry helper while preserving the upstream fallback configuration.
 
 class SingleAgentPolicyMixin:
     def _decide_single_agent(self, base_config: Dict, current_round: int) -> Tuple[Dict, List[str]]:

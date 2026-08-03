@@ -1,3 +1,5 @@
+# THESIS NOTE: this module intentionally retains the upstream aggregation
+# baseline behavior; the marker makes that decision explicit for fork audits.
 import copy
 import json
 import os

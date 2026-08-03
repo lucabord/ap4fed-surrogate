@@ -1,4 +1,7 @@
+"""THESIS-ONLY FILE: regression tests for HF metadata and retry telemetry."""
+
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -21,7 +24,7 @@ def test_hf_client_returns_usage_metrics(monkeypatch):
             }
 
         def read(self):
-            return str(self._payload).replace("'", '"').encode("utf-8")
+            return json.dumps(self._payload).encode("utf-8")
 
         def __enter__(self):
             return self

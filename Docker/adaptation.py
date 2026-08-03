@@ -388,7 +388,8 @@ class AdaptationManager(AgentPolicyMixin):
 
         self.update_metrics(metrics_history)
         self.update_config(next_config)
-        # Save the agent-call metrics collected during this round to the CSV file.
+        # THESIS CHANGE: persist per-call token, timestamp, latency, and outcome
+        # telemetry after every adaptive decision round.
         self._flush_agent_metrics(current_round=current_round)
         self.update_json(next_config)
         return next_config["patterns"]

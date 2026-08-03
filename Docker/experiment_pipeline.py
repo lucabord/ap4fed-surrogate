@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run and validate a complete AP4Fed thesis experiment campaign."""
+"""THESIS-ONLY FILE: run and validate a complete AP4Fed campaign.
+
+This file does not exist upstream. It orchestrates the required 10 text and 10
+image runs, archives each run separately, supports safe resume, and produces
+per-modality telemetry summaries in ``thesis-experiments``.
+"""
 
 from __future__ import annotations
 

@@ -17,12 +17,8 @@ RATIONALE_CSV_FILE = os.environ.get(
     "AP4FED_RATIONALE_CSV_FILE",
     os.path.join(PERFORMANCE_DIR, "FLwithAP_adaptation_rationales.csv"),
 )
-# Defines where the CSV containing agent-call metrics will be saved.
+# THESIS CHANGE: define a dedicated, configurable output for LLM-call telemetry.
 AGENT_METRICS_CSV_FILE = os.environ.get(
-    
-    # Allows the output path to be overridden through an environment variable.
     "AP4FED_AGENT_METRICS_CSV_FILE",
-    
-    # Default path: Docker/performance/FLwithAP_agent_metrics.csv.
     os.path.join(PERFORMANCE_DIR, "FLwithAP_agent_metrics.csv"),
 )

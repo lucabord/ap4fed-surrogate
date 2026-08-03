@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import re
+# THESIS CHANGE: retry backoff is measured as part of the experiment workflow.
 import time
 from typing import List
 
@@ -432,6 +433,8 @@ def _sa_generate_with_retry(
     metrics_sink=None,
     round_id: int = None,
 ):
+    # THESIS CHANGE: unlike upstream's one-shot call, this fork retries
+    # transient failures and records the final outcome in the shared sink.
     build_prompt = _runtime_attr("_sa_build_prompt", _sa_build_prompt)
     call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
     parse_output = _runtime_attr("_sa_parse_output", _sa_parse_output)

@@ -773,6 +773,8 @@ def weighted_average_global(
             srt1,
             srt2,
             ssim_overhead,
+            # THESIS CHANGE: retain the aggregation baseline returned by each
+            # client so it can be forwarded to the round-level CSV logger.
             aggregation_baseline
         ) = client_data
         already_logged = (idx != num_clients - 1)
