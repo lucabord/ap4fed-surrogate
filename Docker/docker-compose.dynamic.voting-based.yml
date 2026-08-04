@@ -39,7 +39,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 15 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client1
     cpus: 5.0
     depends_on:
@@ -66,7 +66,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 15 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client2
     cpus: 5.0
     depends_on:
@@ -93,7 +93,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 15 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client3
     cpus: 5.0
     depends_on:
@@ -120,7 +120,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 15 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client4
     cpus: 3.0
     depends_on:
@@ -147,7 +147,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 15 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client5
     cpus: 3.0
     depends_on:
