@@ -64,7 +64,6 @@ class RoleAgentPolicyMixin:
                     "Do not add extra keys. Do not use markdown fences."
                 )
                 prompt = base_p + role_focus
-
                 agent_number = 1 if label == "CS" else 2 if label == "MC" else 3
                 response = _sa_call_with_retry(
                     MODEL,
