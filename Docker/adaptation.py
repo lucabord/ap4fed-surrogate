@@ -32,6 +32,7 @@ from adaptation_criteria import (
 from adaptation_metrics import _sa_aggregate_round, _sa_latest_round_csv
 from agent_prompting import (
     _sa_build_prompt,
+    _sa_call_with_retry,
     _sa_generate_with_retry,
     _sa_mode_from_policy,
     _sa_parse_output,

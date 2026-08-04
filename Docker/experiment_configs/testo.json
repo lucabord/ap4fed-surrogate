@@ -5,6 +5,13 @@
   "clients_per_round": 5,
   "adaptation": "voting",
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+  "llm_settings": {
+    "max_output_tokens": 2048,
+    "timeout_seconds": 180,
+    "max_retries": 2,
+    "input_cost_per_million_usd": 0.05,
+    "output_cost_per_million_usd": 0.05
+  },
   "patterns": {
     "client_registry": {"enabled": true, "params": {}},
     "client_selector": {"enabled": false, "params": {"selection_strategy": "Resource-Based", "selection_criteria": "CPU", "selection_value": 3}},

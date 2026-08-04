@@ -48,6 +48,8 @@ class SingleAgentPolicyMixin:
                 metrics_sink=self,
                 # Associates the agent call with the current FL round.
                 round_id=current_round,
+                agent_id=1,
+                call_id=f"round_{current_round}:single:agent_1",
             )
         except Exception:
             # Preserve the original configuration if the agent call fails.

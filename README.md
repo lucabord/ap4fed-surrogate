@@ -27,21 +27,21 @@ Ogni esperimento ufficiale deve:
 
 1. usare un branch dedicato creato da `final_configuration`;
 2. essere eseguito su testo e immagini;
-3. eseguire 10 run indipendenti per modalità;
+3. eseguire il numero richiesto di run indipendenti per modalità;
 4. eseguire 10 round FL con 5 client in ogni run;
 5. conservare configurazione, log e CSV di ogni run;
-6. produrre un riepilogo delle 10 run per modalità;
+6. produrre un riepilogo delle run per modalità;
 7. controllare entrambe le modalità prima dei commit;
 8. committare il codice qui e i risultati in `thesis-experiments`.
 
-Una campagna completa comprende quindi 20 run:
+Una campagna ufficiale a 10 run comprende quindi 20 run:
 
 - `testo`: AG News, modello MLP;
 - `immagine`: FashionMNIST, modello CNN 16k.
 
 I run non devono condividere decisioni, cache o dati appresi da run precedenti.
-Il seed cambia da 1 a 10 ed è propagato a server e client; testo e immagini con
-lo stesso numero di run usano lo stesso seed.
+Il seed cambia da 1 al valore passato con `--runs` ed è propagato a server e
+client; testo e immagini con lo stesso numero di run usano lo stesso seed.
 
 ## Repository e file principali
 
@@ -180,13 +180,15 @@ tmux new -s exp002
 cd ~/TESI/ap4fed-surrogate
 export HF_TOKEN="<token-hugging-face>"
 python3 Docker/experiment_pipeline.py EXP002_C1_CACHE \
-  --results-repo ~/TESI/thesis-experiments
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5
 ```
 
 Per staccarsi: `Ctrl-b`, poi `d`. Per rientrare: `tmux attach -t exp002`.
 
 La prima run di ciascuna modalità esegue il build; le successive riusano le
-immagini. `--skip-build` va usato solo se le immagini corrette sono già presenti.
+immagini. `--runs` controlla quante ripetizioni indipendenti eseguire per
+modalità. `--skip-build` va usato solo se le immagini corrette sono già presenti.
 
 Per una campagna interrotta:
 
@@ -226,11 +228,15 @@ FL; questa limitazione deve essere risolta prima della campagna comparativa.
 
 ## Telemetria LLM
 
-`FLwithAP_agent_metrics.csv` contiene una riga per chiamata:
+`FLwithAP_agent_metrics.csv` contiene una riga per tentativo API. Il limite di
+output e configurabile per esperimento ed e impostato a 2048 token nei template.
+Le tariffe input/output salvate in `llm_settings` producono un costo stimato e
+devono essere aggiornate prima di avviare una nuova campagna.
 
 | Campo | Significato |
 |---|---|
 | `Experiment ID`, `Run ID`, `FL Round` | provenienza della chiamata |
+| `Call ID`, `Attempt ID` | decisione logica e singolo tentativo API |
 | `Timestamp Start`, `Timestamp End` | intervallo UTC ISO 8601 |
 | `Prompt Tokens` | token di input |
 | `Completion Tokens` | token di output |
@@ -241,12 +247,13 @@ FL; questa limitazione deve essere risolta prima della campagna comparativa.
 | `Agent Retry Count` | retry prima dell'esito finale |
 | `Agent Role`, `Agent ID`, `Policy` | identità e strategia |
 | `Rationale Length` | lunghezza della risposta |
+| `Max Output Tokens`, `Finish Reason` | limite richiesto e motivo di terminazione |
+| `Provider`, `Request ID` | backend e identificativo della richiesta |
+| `Error Type`, `Error Message` | dettaglio di un tentativo fallito |
 
-Le chiamate fallite restano nel CSV. Attualmente una chiamata agente fallita
-non rende fallita l'intera campagna: AP4Fed applica il fallback della policy e
-`summary.json` espone `runs_with_agent_failures`. Per una campagna ufficiale,
-questo campo deve essere controllato e la validità scientifica decisa prima del
-commit.
+I tentativi falliti restano nel CSV. Un retry riuscito e accettato, ma una
+decisione logica senza alcun tentativo riuscito invalida la run e impedisce al
+manifest di assumere `status: "success"`.
 
 ## Controlli finali
 
@@ -266,11 +273,11 @@ Verificare almeno:
 - ogni CSV FL contiene i round 1 ... 10;
 - timestamp e identità corrispondono alla run;
 - `Prompt Tokens + Completion Tokens = Total Tokens` per ogni chiamata valida;
-- il numero di failure agente è accettabile secondo il protocollo concordato;
+- ogni decisione logica ha almeno un tentativo riuscito;
 - non sono presenti token, credenziali o output parziali.
 
-Il `status: success` segnala il completamento strutturale della pipeline, non
-garantisce da solo la validità scientifica dell'esperimento.
+Il `status: success` richiede anche 10 round FL completi, metriche finali valide
+e nessuna decisione logica fallita dopo i retry.
 
 ## Commit dei risultati
 
@@ -298,7 +305,8 @@ python3 Docker/experiment_pipeline.py EXP002_TEXT_DIAGNOSTIC \
   --modalities testo
 ```
 
-L'opzione `--runs` esiste nella CLI, ma valori diversi da 10 vengono rifiutati.
+Usa `--runs N` anche per campagne diagnostiche più corte, ad esempio
+`--runs 5`. Il vincolo dei 10 round FL resta nella configurazione della run.
 
 ## Esecuzione manuale con Compose
 

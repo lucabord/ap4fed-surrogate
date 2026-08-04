@@ -421,6 +421,107 @@ def _sa_build_prompt(mode: str, config, round_idx, agg, ap_prev):
     
     return instructions + (rag or "") + "## Decision\n"
 
+def _sa_call_with_retry(
+    model_name: str,
+    prompt: str,
+    base_urls: List[str],
+    *,
+    options: dict = None,
+    metrics_sink=None,
+    round_id: int = None,
+    policy: str = "",
+    role: str = "agent",
+    agent_id=None,
+    call_id: str = "",
+    require_decision_json: bool = False,
+):
+    call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
+    max_retries = max(0, int(os.environ.get("AGENT_MAX_RETRIES", "2")))
+
+    for retry_count in range(max_retries + 1):
+        attempt_id = retry_count + 1
+        try:
+            response = call_ollama(
+                model_name,
+                prompt,
+                base_urls,
+                force_json=True,
+                options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192}),
+                return_metadata=True,
+            )
+            if not isinstance(response, dict) or not response.get("success", True):
+                raise RuntimeError("Agent call returned an unsuccessful response")
+            raw = str(response.get("content") or "").strip()
+            if not raw:
+                raise RuntimeError("Agent call returned empty content")
+            if str(response.get("finish_reason") or "").lower() == "length":
+                error = RuntimeError("Agent response was truncated at max_output_tokens")
+                error.metadata = response
+                raise error
+            if require_decision_json:
+                _, _, valid = _runtime_attr("_sa_parse_output", _sa_parse_output)(raw)
+                if not valid:
+                    error = RuntimeError("Agent response does not contain a valid decision JSON")
+                    error.metadata = response
+                    raise error
+
+            if metrics_sink is not None:
+                usage = response.get("usage") or {}
+                metrics_sink._record_agent_metric(
+                    round_id=round_id,
+                    policy=policy,
+                    role=role,
+                    agent_id=agent_id,
+                    call_id=call_id,
+                    attempt_id=attempt_id,
+                    model=response.get("model") or model_name,
+                    prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                    completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+                    total_tokens=int(usage.get("total_tokens", 0) or 0),
+                    latency_ms=response.get("latency_ms"),
+                    success=True,
+                    retry_count=retry_count,
+                    rationale_length=len(raw),
+                    timestamp_start=response.get("timestamp_start"),
+                    timestamp_end=response.get("timestamp_end"),
+                    max_output_tokens=response.get("max_output_tokens", 0),
+                    finish_reason=response.get("finish_reason", ""),
+                    provider=response.get("provider", ""),
+                    request_id=response.get("request_id", ""),
+                )
+            return response
+        except Exception as exc:
+            metadata = getattr(exc, "metadata", {}) or {}
+            usage = metadata.get("usage") or {}
+            if metrics_sink is not None:
+                metrics_sink._record_agent_metric(
+                    round_id=round_id,
+                    policy=policy,
+                    role=role,
+                    agent_id=agent_id,
+                    call_id=call_id,
+                    attempt_id=attempt_id,
+                    model=metadata.get("model") or model_name,
+                    prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                    completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+                    total_tokens=int(usage.get("total_tokens", 0) or 0),
+                    latency_ms=metadata.get("latency_ms"),
+                    success=False,
+                    retry_count=retry_count,
+                    timestamp_start=metadata.get("timestamp_start"),
+                    timestamp_end=metadata.get("timestamp_end"),
+                    max_output_tokens=metadata.get("max_output_tokens", 0),
+                    finish_reason=metadata.get("finish_reason", ""),
+                    provider=metadata.get("provider", ""),
+                    request_id=metadata.get("request_id", ""),
+                    error_type=type(exc).__name__,
+                    error_message=str(exc)[:1000],
+                )
+            if retry_count >= max_retries:
+                raise
+            time.sleep(min(2 ** retry_count, 4))
+
+
 def _sa_generate_with_retry(
     model_name: str,
     mode: str,
@@ -432,61 +533,28 @@ def _sa_generate_with_retry(
     options: dict = None,
     metrics_sink=None,
     round_id: int = None,
+    agent_id=None,
+    call_id: str = "",
 ):
     # THESIS CHANGE: unlike upstream's one-shot call, this fork retries
     # transient failures and records the final outcome in the shared sink.
     build_prompt = _runtime_attr("_sa_build_prompt", _sa_build_prompt)
-    call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
     parse_output = _runtime_attr("_sa_parse_output", _sa_parse_output)
     p = build_prompt(mode, config, last_round, agg, ap_prev)
-    max_retries = max(0, int(os.environ.get("AGENT_MAX_RETRIES", "2")))
-    response = None
-    for retry_count in range(max_retries + 1):
-        try:
-            response = call_ollama(
-                model_name,
-                p,
-                base_urls,
-                force_json=True,
-                options=(options if options is not None else {"temperature": 1.0, "top_p": 0.9, "num_ctx": 8192}),
-                return_metadata=True,
-            )
-            if not isinstance(response, dict) or not response.get("success", True):
-                raise RuntimeError("Agent call returned an unsuccessful response")
-            raw = response.get("content", "")
-            if not str(raw).strip():
-                raise RuntimeError("Agent call returned empty content")
-            usage = response.get("usage") or {}
-            if metrics_sink is not None:
-                metrics_sink._record_agent_metric(
-                    round_id=round_id if round_id is not None else last_round,
-                    policy=mode,
-                    role="agent",
-                    model=response.get("model") or model_name,
-                    prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
-                    completion_tokens=int(usage.get("completion_tokens", 0) or 0),
-                    total_tokens=int(usage.get("total_tokens", 0) or 0),
-                    latency_ms=response.get("latency_ms"),
-                    success=True,
-                    retry_count=retry_count,
-                    rationale_length=len(str(raw)),
-                    timestamp_start=response.get("timestamp_start"),
-                    timestamp_end=response.get("timestamp_end"),
-                )
-            break
-        except Exception:
-            if retry_count >= max_retries:
-                if metrics_sink is not None:
-                    metrics_sink._record_agent_metric(
-                        round_id=round_id if round_id is not None else last_round,
-                        policy=mode,
-                        role="agent",
-                        model=model_name,
-                        success=False,
-                        retry_count=retry_count,
-                    )
-                raise
-            time.sleep(min(2 ** retry_count, 4))
+    response = _sa_call_with_retry(
+        model_name,
+        p,
+        base_urls,
+        options=options,
+        metrics_sink=metrics_sink,
+        round_id=round_id if round_id is not None else last_round,
+        policy=mode,
+        role="agent",
+        agent_id=agent_id,
+        call_id=call_id,
+        require_decision_json=True,
+    )
+    raw = response.get("content", "")
     d1, r1, _ = parse_output(raw)
     return d1, r1
 
@@ -524,6 +592,12 @@ def _sa_parse_output(text: str):
             obj = {}
 
     km = {str(k).lower(): v for k, v in obj.items()} if isinstance(obj, dict) else {}
+    required_keys = {"client_selector", "message_compressor", "heterogeneous_data_handler"}
+    valid_values = {"ON", "OFF", "ENABLED", "DISABLED", "TRUE", "FALSE", "1", "0"}
+    valid_json = required_keys.issubset(km) and all(
+        str(km[key]).strip().upper() in valid_values or isinstance(km[key], bool)
+        for key in required_keys
+    )
 
     def _onoff(v):
         if isinstance(v, bool):
@@ -564,4 +638,4 @@ def _sa_parse_output(text: str):
         if decisions["client_selector"] == "ON" and "selection_value" not in decisions:
             decisions["selection_value"] = 0
 
-    return decisions, rationale, True
+    return decisions, rationale, bool(valid_json or m)
