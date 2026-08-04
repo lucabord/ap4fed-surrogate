@@ -18,7 +18,7 @@ Le famiglie di surrogate previste sono:
 - configurazioni ibride con fallback all'LLM quando la confidenza è bassa.
 
 La configurazione corrente è l'infrastruttura di replica della baseline
-LLM/few-shot. Non contiene ancora un'implementazione C1 di caching.
+LLM/few-shot.  
 
 ## Protocollo sperimentale
 
