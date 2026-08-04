@@ -47,12 +47,12 @@ provider, request ID e finish reason anche per le risposte non utilizzabili.
 
 ### `Docker/experiment_configs/testo.json`
 
-Template con 10 round, 5 client, AG News IID, MLP, voting e modello
+Template con 10 round, 5 client, AG News mixed IID/non-IID, MLP, voting e modello
 `deepseek-ai/DeepSeek-R1-Distill-Llama-8B`.
 
 ### `Docker/experiment_configs/immagine.json`
 
-Template equivalente per FashionMNIST IID e CNN 16k.
+Template equivalente per FashionMNIST mixed IID/non-IID e CNN 16k.
 
 ### `Docker/tests/test_agent_metrics.py`
 

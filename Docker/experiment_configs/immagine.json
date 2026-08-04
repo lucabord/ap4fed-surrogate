@@ -26,8 +26,8 @@
   "client_details": [
     {"client_id": 1, "cpu": 5, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
     {"client_id": 2, "cpu": 5, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
-    {"client_id": 3, "cpu": 5, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
-    {"client_id": 4, "cpu": 3, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
-    {"client_id": 5, "cpu": 3, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1}
+    {"client_id": 3, "cpu": 5, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
+    {"client_id": 4, "cpu": 3, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1},
+    {"client_id": 5, "cpu": 3, "ram": 2, "dataset": "FashionMNIST", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "CNN 16k", "epochs": 1}
   ]
 }

@@ -83,6 +83,9 @@ def validate_config(config: dict, modality: str) -> None:
     expected_dataset = {"AGNEWS"} if modality == "testo" else {"FASHIONMNIST"}
     if datasets != expected_dataset:
         raise ValueError(f"{modality}: unexpected datasets {sorted(datasets)}")
+    distributions = [str(c.get("data_distribution_type", "")).strip().lower() for c in clients]
+    if distributions.count("iid") != 2 or distributions.count("non-iid") != 3:
+        raise ValueError(f"{modality}: expected 2 IID clients and 3 non-IID clients")
     settings = config.get("llm_settings") or {}
     max_tokens = int(settings.get("max_output_tokens", 0))
     if not 1 <= max_tokens <= 4096:
