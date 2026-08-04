@@ -6,7 +6,6 @@ Learning. Il confronto con l'upstream è riferito al commit
 `c79dda30595490adc120b9aed4ffa1cd802224d3`.
 
 ## Scopo
-
 AP4Fed usa agenti LLM alla fine dei round FL per decidere quali architectural
 pattern attivare nel round successivo. La tesi valuta se un meccanismo più
 leggero riesce a produrre decisioni uguali o quasi uguali in meno tempo.
