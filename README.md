@@ -1,100 +1,60 @@
 # AP4Fed Surrogate
 
-Fork sperimentale di [AP4Fed](https://github.com/IvanComp/AP4Fed) per la tesi
-magistrale sulla riduzione dell'overhead degli agenti LLM nel Federated
-Learning. Il confronto con l'upstream è riferito al commit
-`c79dda30595490adc120b9aed4ffa1cd802224d3`.
+Fork sperimentale di AP4Fed per la tesi. Serve a eseguire campagne Federated
+Learning in Docker e a registrare le chiamate agli agenti LLM che decidono gli
+architectural pattern da attivare nei round successivi.
 
-## Scopo
-AP4Fed usa agenti LLM alla fine dei round FL per decidere quali architectural
-pattern attivare nel round successivo. La tesi valuta se un meccanismo più
-leggero riesce a produrre decisioni uguali o quasi uguali in meno tempo.
-
-Le famiglie di surrogate previste sono:
-
-- caching within-run, senza riuso di run precedenti;
-- modelli white-box interpretabili;
-- distillation online;
-- configurazioni ibride con fallback all'LLM quando la confidenza è bassa.
-
-La configurazione corrente è l'infrastruttura di replica della baseline
-LLM/few-shot.  
-
-## Protocollo sperimentale
-
-Ogni esperimento ufficiale deve:
-
-1. usare un branch dedicato creato da `final_configuration`;
-2. essere eseguito su testo e immagini;
-3. eseguire il numero richiesto di run indipendenti per modalità;
-4. eseguire 10 round FL con 5 client in ogni run;
-5. conservare configurazione, log e CSV di ogni run;
-6. produrre un riepilogo delle run per modalità;
-7. controllare entrambe le modalità prima dei commit;
-8. committare il codice qui e i risultati in `thesis-experiments`.
-
-Una campagna ufficiale a 10 run comprende quindi 20 run:
-
-- `testo`: AG News, modello MLP;
-- `immagine`: FashionMNIST, modello CNN 16k.
-
-I run non devono condividere decisioni, cache o dati appresi da run precedenti.
-Il seed cambia da 1 al valore passato con `--runs` ed è propagato a server e
-client; testo e immagini con lo stesso numero di run usano lo stesso seed.
-
-## Repository e file principali
-
-La struttura locale prevista è:
+Il repository dei risultati e separato:
 
 ```text
-TESI/
-├── ap4fed-surrogate/     # codice e branch degli esperimenti
-├── thesis-experiments/   # risultati e documentazione
-└── AP4Fed/AP4Fed/        # clone upstream di riferimento, non modificato
+~/TESI/
+├── ap4fed-surrogate/     # codice
+└── thesis-experiments/   # output degli esperimenti
 ```
 
-In questo repository:
+## Cosa fa
+
+Ogni run avvia:
+
+- 1 server Flower
+- 5 client
+- 10 round FL
+- agenti LLM remoti tramite Hugging Face router / Nscale
+
+Le due modalita ufficiali sono:
+
+| Modalita | Dataset | Modello | Distribuzione |
+|---|---|---|---|
+| `testo` | AGNEWS | MLP | 2 client IID + 3 client non-IID |
+| `immagine` | FashionMNIST | CNN 16k | 2 client IID + 3 client non-IID |
+
+La configurazione corrente di riferimento usa:
+
+- `adaptation: voting`
+- `deepseek-ai/DeepSeek-R1-Distill-Llama-8B`
+- `max_output_tokens: 4096`
+- `timeout_seconds: 180`
+- `max_retries: 2`
+
+## File importanti
 
 ```text
 Docker/
-├── configuration/config.json
-├── experiment_configs/
-│   ├── testo.json
-│   └── immagine.json
-├── experiment_pipeline.py
-├── hf_client.py
+├── configuration/config.json          # config usata dalla run manuale
+├── experiment_configs/testo.json      # template pipeline testo
+├── experiment_configs/immagine.json   # template pipeline immagine
+├── experiment_pipeline.py             # esegue, valida e archivia le campagne
+├── hf_client.py                       # client LLM remoto
 ├── docker-compose.dynamic.voting-based.yml
 ├── docker-compose.dynamic.role-based.yml
-├── docker-compose.dynamic.debate-based.yml
-└── tests/test_agent_metrics.py
-CHANGELOG.md
-README.md
+└── docker-compose.dynamic.debate-based.yml
 ```
 
-- `configuration/config.json` è la configurazione consumata dalla run corrente.
-- `experiment_configs/*.json` sono i due template della campagna.
-- `experiment_pipeline.py` valida, esegue, archivia e riassume le run.
-- `hf_client.py` sostituisce l'inferenza Ollama con il router Hugging Face.
-- `CHANGELOG.md` descrive le differenze rispetto ad AP4Fed upstream.
-
-La pipeline sostituisce temporaneamente `configuration/config.json` e lo
-ripristina anche se l'esecuzione fallisce.
+La pipeline copia temporaneamente uno dei file in `experiment_configs/` dentro
+`Docker/configuration/config.json`, esegue Docker Compose, salva gli output in
+`thesis-experiments` e poi ripristina la config precedente.
 
 ## Prerequisiti
-
-- Linux o macOS;
-- Git e Python 3.10 o successivo;
-- Docker Engine/Desktop con `docker compose`;
-- accesso in lettura/scrittura al daemon Docker;
-- accesso Internet per immagini Docker, dataset e router Hugging Face;
-- token Hugging Face valido esportato come `HF_TOKEN`.
-
-L'inferenza LLM è remota e il training è forzato su CPU: non serve una GPU. La
-configurazione avvia cinque client con limite massimo di 2 GB ciascuno, oltre al
-server; una VM con soli 4 GB non è adatta. Per la campagna completa sono
-consigliati almeno 8 vCPU, 16 GB RAM e 25 GB liberi.
-
-Verifica iniziale:
 
 ```bash
 python3 --version
@@ -103,249 +63,275 @@ docker compose version
 git --version
 ```
 
-La chiave non deve essere salvata nei file versionati:
+Serve anche un token Hugging Face nella shell in cui lanci l'esperimento:
 
 ```bash
-export HF_TOKEN="<token-hugging-face>"
+export HF_TOKEN="<token>"
 ```
 
-## Esecuzione sulla VM
+Requisiti pratici consigliati per una campagna completa: almeno 8 vCPU, 16 GB
+RAM e 25 GB liberi.
 
-Le istruzioni seguenti partono da una shell già aperta sulla VM. Hostname,
-utente e modalità di accesso vengono forniti dall'amministratore della VM.
-
-### 1. Preparare la VM
-
-Se Docker non è presente o l'utente non può accedere al daemon, chiedere
-all'amministratore di installare Docker e abilitare l'utente. Il controllo deve
-terminare senza `permission denied`:
-
-```bash
-docker info
-docker compose version
-```
-
-### 2. Clonare i repository
+## Setup iniziale
 
 ```bash
 mkdir -p ~/TESI
 cd ~/TESI
 git clone https://github.com/lucabord/ap4fed-surrogate.git
 git clone https://github.com/lucabord/thesis-experiments.git
+cd ~/TESI/ap4fed-surrogate
+git switch final_configuration
+git pull --ff-only
 ```
 
-Non serve clonare AP4Fed upstream per eseguire la pipeline; quel clone serve
-solo al confronto del codice.
+Prima di una campagna ufficiale, lavora da un branch dedicato e committa la
+configurazione:
 
-### 3. Creare il branch dell'esperimento
+```bash
+git switch -c experiment/EXP003_MIXED_V6
+git status
+git add Docker/experiment_configs Docker/configuration/config.json
+git commit -m "EXP003_MIXED_V6: configure experiment"
+```
+
+Il manifest dovrebbe poi registrare `dirty: false`. Se e `true`, i risultati
+sono ancora utilizzabili, ma la riproducibilita Git e meno forte.
+
+## Configurare run, round e token
+
+I parametri principali stanno nei JSON:
+
+```bash
+nano Docker/experiment_configs/testo.json
+nano Docker/experiment_configs/immagine.json
+```
+
+Campi principali:
+
+```json
+{
+  "rounds": 10,
+  "clients": 5,
+  "clients_per_round": 5,
+  "adaptation": "voting",
+  "llm_settings": {
+    "max_output_tokens": 4096,
+    "timeout_seconds": 180,
+    "max_retries": 2
+  }
+}
+```
+
+Nota sui round: `rounds` e un campo di configurazione, non un flag della
+pipeline. La pipeline ufficiale oggi accetta solo `rounds: 10`; se lo cambi,
+`experiment_pipeline.py` rifiuta la config. Per run manuali puoi cambiare
+`Docker/configuration/config.json` e usare anche `NUM_ROUNDS`, ma gli esperimenti
+ufficiali devono restare a 10 round.
+
+## Dry run
+
+Controlla configurazioni e percorsi senza avviare Docker:
 
 ```bash
 cd ~/TESI/ap4fed-surrogate
-git switch final_configuration
-git pull --ff-only origin final_configuration
-git switch -c experiment/EXP002_C1_CACHE
-```
-
-Convenzione: `experiment/<experiment_id>`. L'ID deve essere stabile e non deve
-essere riutilizzato per una campagna diversa.
-
-Prima delle run, salvare sul branch il codice e le configurazioni specifiche:
-
-```bash
-git add Docker/experiment_configs Docker/<file-modificati>
-git commit -m "EXP002_C1_CACHE: configure experiment"
-```
-
-### 4. Validare senza consumare risorse
-
-Il dry run non avvia container e non richiede `HF_TOKEN`:
-
-```bash
-python3 Docker/experiment_pipeline.py EXP002_C1_CACHE \
+python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
   --results-repo ~/TESI/thesis-experiments \
   --dry-run
 ```
 
-Controlla 10 round, 5 client, modalità/dataset e presenza del Compose della
-strategia. I valori `adaptation` supportati sono `voting`, `role` e `debate`.
+## Eseguire una campagna completa
 
-### 5. Eseguire testo e immagini
-
-Per mantenere il processo attivo dopo la disconnessione SSH è consigliato usare
-`tmux` o il sistema di job della VM. Esempio con `tmux`:
+`--runs` indica quante run indipendenti fare per ogni modalita.
 
 ```bash
-tmux new -s exp002
 cd ~/TESI/ap4fed-surrogate
-export HF_TOKEN="<token-hugging-face>"
-python3 Docker/experiment_pipeline.py EXP002_C1_CACHE \
+export HF_TOKEN="<token>"
+python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
   --results-repo ~/TESI/thesis-experiments \
   --runs 5
 ```
 
-Per staccarsi: `Ctrl-b`, poi `d`. Per rientrare: `tmux attach -t exp002`.
+Con `--runs 5` vengono eseguite 10 run totali: 5 `testo` e 5 `immagine`.
+Con il default `--runs 10` vengono eseguite 20 run totali.
 
-La prima run di ciascuna modalità esegue il build; le successive riusano le
-immagini. `--runs` controlla quante ripetizioni indipendenti eseguire per
-modalità. `--skip-build` va usato solo se le immagini corrette sono già presenti.
-
-Per una campagna interrotta:
+Per eseguire una sola modalita:
 
 ```bash
-python3 Docker/experiment_pipeline.py EXP002_C1_CACHE \
+python3 Docker/experiment_pipeline.py EXP003_TEXT_ONLY \
   --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --modalities testo
+```
+
+Per saltare il build, solo se le immagini Docker corrette esistono gia:
+
+```bash
+python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --skip-build
+```
+
+## Usare screen
+
+Consigliato su VM, per non perdere l'esperimento quando chiudi SSH:
+
+```bash
+screen -S exp003-mixed-v6
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token>"
+python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5
+```
+
+Staccarsi dalla sessione:
+
+```text
+Ctrl-a d
+```
+
+Rientrare:
+
+```bash
+screen -r exp003-mixed-v6
+```
+
+Vedere le sessioni:
+
+```bash
+screen -ls
+```
+
+Chiudere una sessione:
+
+```bash
+screen -S exp003-mixed-v6 -X quit
+```
+
+## Riprendere un esperimento interrotto
+
+Usa `--resume` solo se vuoi continuare lo stesso `EXPERIMENT_ID`:
+
+```bash
+python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
   --resume
 ```
 
-`--resume` conserva una `run_XX` valida, rifiuta directory parziali e non
+La pipeline conserva le run complete, rifiuta directory parziali e non
 sovrascrive output esistenti.
 
 ## Output
 
+La pipeline scrive qui:
+
 ```text
-thesis-experiments/experiments/EXP002_C1_CACHE/
+~/TESI/thesis-experiments/experiments/EXP003_MIXED_V6/
 ├── manifest.json
 ├── testo/
 │   ├── run_01/
 │   │   ├── config.json
 │   │   ├── execution.log
 │   │   ├── FLwithAP_performance_metrics.csv
-│   │   ├── FLwithAP_agent_metrics.csv
-│   │   └── altri output AP4Fed
-│   ├── ...
-│   ├── run_10/
+│   │   └── FLwithAP_agent_metrics.csv
 │   └── average/summary.json
 └── immagine/
-    ├── run_01/ ... run_10/
+    ├── run_01/
     └── average/summary.json
 ```
 
-`manifest.json` registra ID, modalità, numero di run, timestamp e stato della
-pipeline. `summary.json` contiene oggi le medie della telemetria agente e il
-dettaglio per run. Non contiene ancora l'aggregazione completa delle metriche
-FL; questa limitazione deve essere risolta prima della campagna comparativa.
-
-## Telemetria LLM
-
-`FLwithAP_agent_metrics.csv` contiene una riga per tentativo API. Il limite di
-output e configurabile per esperimento ed e impostato a 2048 token nei template.
-Le tariffe input/output salvate in `llm_settings` producono un costo stimato e
-devono essere aggiornate prima di avviare una nuova campagna.
-
-| Campo | Significato |
-|---|---|
-| `Experiment ID`, `Run ID`, `FL Round` | provenienza della chiamata |
-| `Call ID`, `Attempt ID` | decisione logica e singolo tentativo API |
-| `Timestamp Start`, `Timestamp End` | intervallo UTC ISO 8601 |
-| `Prompt Tokens` | token di input |
-| `Completion Tokens` | token di output |
-| `Total Tokens` | totale del provider |
-| `Agent Latency (ms)` | latenza della chiamata registrata |
-| `Agent Model` | modello HF |
-| `Agent Success` | esito |
-| `Agent Retry Count` | retry prima dell'esito finale |
-| `Agent Role`, `Agent ID`, `Policy` | identità e strategia |
-| `Rationale Length` | lunghezza della risposta |
-| `Max Output Tokens`, `Finish Reason` | limite richiesto e motivo di terminazione |
-| `Provider`, `Request ID` | backend e identificativo della richiesta |
-| `Error Type`, `Error Message` | dettaglio di un tentativo fallito |
-
-I tentativi falliti restano nel CSV. Un retry riuscito e accettato, ma una
-decisione logica senza alcun tentativo riuscito invalida la run e impedisce al
-manifest di assumere `status: "success"`.
+`manifest.json` contiene ID, timestamp, commit, stato, modello LLM e numero di
+run. `average/summary.json` contiene medie, deviazioni standard, costi stimati,
+retry, troncamenti e metriche finali FL.
 
 ## Controlli finali
 
 ```bash
 cd ~/TESI/thesis-experiments
-jq . experiments/EXP002_C1_CACHE/manifest.json
-jq . experiments/EXP002_C1_CACHE/testo/average/summary.json
-jq . experiments/EXP002_C1_CACHE/immagine/average/summary.json
-find experiments/EXP002_C1_CACHE -maxdepth 2 -type d | sort
+jq . experiments/EXP003_MIXED_V6/manifest.json
+jq . experiments/EXP003_MIXED_V6/testo/average/summary.json
+jq . experiments/EXP003_MIXED_V6/immagine/average/summary.json
+find experiments/EXP003_MIXED_V6 -type f -name 'FLwithAP_agent_metrics.csv' | wc -l
+find experiments/EXP003_MIXED_V6 -type f -name 'FLwithAP_performance_metrics_round10.csv' | wc -l
 ```
 
-Verificare almeno:
+Controlla che:
 
-- `manifest.json` ha `status: "success"`;
-- esistono `run_01` ... `run_10` in entrambe le modalità;
-- ogni run contiene configurazione, log, metriche FL e metriche agente;
-- ogni CSV FL contiene i round 1 ... 10;
-- timestamp e identità corrispondono alla run;
-- `Prompt Tokens + Completion Tokens = Total Tokens` per ogni chiamata valida;
-- ogni decisione logica ha almeno un tentativo riuscito;
-- non sono presenti token, credenziali o output parziali.
+- `manifest.json` abbia `status: "success"`
+- ci siano 5 run per `testo` e 5 run per `immagine`, oppure il numero scelto con `--runs`
+- ogni run abbia `config.json`, `execution.log`, metriche FL e metriche agente
+- i CSV FL arrivino al round 10
+- le chiamate agente abbiano almeno un tentativo riuscito per decisione logica
+- non siano stati committati token o credenziali
 
-Il `status: success` richiede anche 10 round FL completi, metriche finali valide
-e nessuna decisione logica fallita dopo i retry.
+## Commit risultati
 
-## Commit dei risultati
-
-Prima del commit controllare che `thesis-experiments` non contenga modifiche
-non correlate:
+Nel repository risultati:
 
 ```bash
 cd ~/TESI/thesis-experiments
 git status
-git add experiments/EXP002_C1_CACHE docs/EXP002_C1_CACHE.md README.md
-git commit -m "EXP002_C1_CACHE: add text and image results"
+git add experiments/EXP003_MIXED_V6 README.md
+git commit -m "EXP003_MIXED_V6: add text and image results"
+git push
 ```
 
-La pipeline supporta anche `--commit-results`, ma non crea branch, non esegue
-push e non verifica che il repository dei risultati sia pulito. Il commit
-manuale è quindi preferibile finché queste garanzie non vengono automatizzate.
-
-## Esecuzione di una sola modalità
-
-Utile per diagnosi, non sufficiente per completare un esperimento ufficiale:
+Nel repository codice:
 
 ```bash
-python3 Docker/experiment_pipeline.py EXP002_TEXT_DIAGNOSTIC \
-  --results-repo ~/TESI/thesis-experiments \
-  --modalities testo
+cd ~/TESI/ap4fed-surrogate
+git status
+git add README.md Docker/experiment_configs Docker/configuration/config.json
+git commit -m "Document experiment workflow"
+git push
 ```
 
-Usa `--runs N` anche per campagne diagnostiche più corte, ad esempio
-`--runs 5`. Il vincolo dei 10 round FL resta nella configurazione della run.
+## Run manuale con Docker Compose
 
-## Esecuzione manuale con Compose
-
-Esegue una sola configurazione e non archivia 10 run:
+La run manuale non crea una campagna completa e non archivia automaticamente in
+`thesis-experiments`. Usala solo per debug.
 
 ```bash
 cd ~/TESI/ap4fed-surrogate/Docker
-export HF_TOKEN="<token-hugging-face>"
+export HF_TOKEN="<token>"
 export NUM_ROUNDS=10
 export AP4FED_EXPERIMENT_ID=manual_test
 export AP4FED_RUN_ID=run_01
 export AP4FED_GLOBAL_SEED=1
+export AP4FED_MAX_OUTPUT_TOKENS=4096
 docker compose -f docker-compose.dynamic.voting-based.yml up --build
 docker compose -f docker-compose.dynamic.voting-based.yml down
 ```
 
-Per la campagna ufficiale usare `experiment_pipeline.py`.
+Per role/debate cambia Compose:
+
+```bash
+docker compose -f docker-compose.dynamic.role-based.yml up --build
+docker compose -f docker-compose.dynamic.debate-based.yml up --build
+```
 
 ## Test
 
 ```bash
-python3 -m pytest Docker/tests/test_agent_metrics.py
+cd ~/TESI/ap4fed-surrogate
+python3 -m pytest Docker/tests
 python3 Docker/experiment_pipeline.py CHECK \
-  --results-repo ../thesis-experiments \
+  --results-repo ~/TESI/thesis-experiments \
   --dry-run
 ```
 
 ## Problemi comuni
 
-- `HF_TOKEN is required`: esportare il token nella stessa shell della pipeline.
-- `permission denied` su Docker: far abilitare l'utente al daemon.
-- `Refusing to overwrite existing experiment`: usare `--resume` solo se le run
-  presenti sono complete, altrimenti conservare la directory e usare un nuovo ID.
-- `HF API response missing content`: il provider ha restituito reasoning senza
-  contenuto finale; la policy applica un fallback, ma la run va segnalata e
-  valutata prima di essere usata nei confronti.
-- spazio esaurito: controllare `df -h` e `docker system df`; non cancellare dati
-  o immagini condivise senza avere verificato cosa è recuperabile.
+- `HF_TOKEN is required`: esporta il token nella stessa shell.
+- `permission denied` su Docker: l'utente non ha accesso al daemon.
+- `Refusing to overwrite existing experiment`: usa un nuovo ID o `--resume`.
+- `Agent response was truncated`: il modello ha finito i token di output.
+- `Agent response does not contain a valid decision JSON`: il modello ha risposto
+  senza JSON decisionale valido; il retry dovrebbe recuperare.
+- spazio esaurito: controlla `df -h` e `docker system df`.
 
-## Differenze rispetto all'upstream
+## Differenze da AP4Fed upstream
 
-Consultare [CHANGELOG.md](CHANGELOG.md) per l'elenco completo e motivato delle
-modifiche rispetto ad AP4Fed.
+Vedi `CHANGELOG.md` per le modifiche rispetto al progetto originale.
