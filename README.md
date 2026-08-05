@@ -128,6 +128,135 @@ pipeline. La pipeline ufficiale oggi accetta solo `rounds: 10`; se lo cambi,
 `Docker/configuration/config.json` e usare anche `NUM_ROUNDS`, ma gli esperimenti
 ufficiali devono restare a 10 round.
 
+## Comandi VM per gli esperimenti
+
+Preparazione comune:
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+git switch baselines_never_random_expdriven
+git pull --ff-only origin baselines_never_random_expdriven
+git status
+```
+
+### Baseline senza LLM
+
+Queste baseline non usano Hugging Face e non richiedono `HF_TOKEN`:
+
+- `never`: nessuna adattazione, `adaptation=None`
+- `random`: adattazione casuale, `adaptation=Random`
+- `expert_driven`: regole euristiche AP4Fed, `adaptation=Expert-Driven`
+
+Dry run:
+
+```bash
+sudo env \
+  python3 Docker/baseline_pipeline.py EXP_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine \
+  --dry-run
+```
+
+Run completa:
+
+```bash
+sudo env \
+  python3 Docker/baseline_pipeline.py EXP_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine
+```
+
+Resume:
+
+```bash
+sudo env \
+  python3 Docker/baseline_pipeline.py EXP_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine \
+  --resume
+```
+
+### LLM voting
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token-hugging-face>"
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+for name in ["testo.json", "immagine.json"]:
+    p = Path("Docker/experiment_configs") / name
+    data = json.loads(p.read_text())
+    data["adaptation"] = "voting"
+    p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_LLM_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --modalities testo immagine
+```
+
+### LLM role
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token-hugging-face>"
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+for name in ["testo.json", "immagine.json"]:
+    p = Path("Docker/experiment_configs") / name
+    data = json.loads(p.read_text())
+    data["adaptation"] = "role"
+    p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_LLM_ROLE \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --modalities testo immagine
+```
+
+### LLM debate
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token-hugging-face>"
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+for name in ["testo.json", "immagine.json"]:
+    p = Path("Docker/experiment_configs") / name
+    data = json.loads(p.read_text())
+    data["adaptation"] = "debate"
+    p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_LLM_DEBATE \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --modalities testo immagine
+```
+
+Per riprendere una campagna LLM interrotta, rilancia lo stesso comando aggiungendo
+`--resume`. Per controllare solo configurazioni e percorsi, aggiungi `--dry-run`.
+
 ## Dry run
 
 Controlla configurazioni e percorsi senza avviare Docker:
