@@ -14,6 +14,7 @@ class VotingAgentPolicyMixin:
             _sa_aggregate_round,
             _sa_build_prompt,
             _sa_call_ollama,
+            _sa_call_with_retry,
             _sa_generate_with_retry,
             _sa_latest_round_csv,
             _sa_mode_from_policy,
@@ -46,6 +47,8 @@ class VotingAgentPolicyMixin:
                     options={"temperature": t, "top_p": 0.95, "num_ctx": 8192},
                     metrics_sink=self,
                     round_id=current_round,
+                    agent_id=i,
+                    call_id=f"round_{current_round}:voting:agent_{i}",
                 )
                 agent_decisions.append(d_i or {})
                 agent_rationales.append((r_i or "").strip())
@@ -82,7 +85,7 @@ class VotingAgentPolicyMixin:
         logs.append("")
 
         try:
-            raw = _sa_call_ollama(
+            response = _sa_call_with_retry(
                 COORD_MODEL,
                 _sa_build_prompt(MODE, base_config, last_round, agg, ap_prev)
                 + "\n\n### Voting Summary\n"
@@ -91,23 +94,15 @@ class VotingAgentPolicyMixin:
                 + f"- Majority: CS={maj_cs}; MC={maj_mc}; HDH={maj_hdh}\n"
                 + "Provide a short rationale for the majority outcome. Do NOT restate a final decision line.",
                 self.sa_ollama_urls,
-                force_json=True,
                 options={"temperature": 0.2, "top_p": 0.9, "num_ctx": 8192},
-                return_metadata=True,
+                metrics_sink=self,
+                round_id=current_round,
+                policy="voting",
+                role="coordinator",
+                agent_id=0,
+                call_id=f"round_{current_round}:voting:coordinator",
             )
-            if isinstance(raw, dict):
-                usage = raw.get("usage") or {}
-                self._record_agent_metric(
-                    round_id=current_round, policy="voting", role="coordinator",
-                    model=raw.get("model") or COORD_MODEL,
-                    prompt_tokens=usage.get("prompt_tokens", 0),
-                    completion_tokens=usage.get("completion_tokens", 0),
-                    total_tokens=usage.get("total_tokens", 0),
-                    latency_ms=raw.get("latency_ms"), success=raw.get("success", True),
-                    retry_count=0, rationale_length=len(str(raw.get("content") or "")),
-                    timestamp_start=raw.get("timestamp_start"), timestamp_end=raw.get("timestamp_end"),
-                )
-                raw = raw.get("content", "")
+            raw = response.get("content", "")
             coord_dec, coord_rat, _ = _sa_parse_output(raw)
             import re as _re
 
@@ -128,10 +123,6 @@ class VotingAgentPolicyMixin:
                 else:
                     logs.append("[Coordinator Rationale] (omitted: only decision-like lines)")
         except Exception as e:
-            self._record_agent_metric(
-                round_id=current_round, policy="voting", role="coordinator",
-                model=COORD_MODEL, success=False, retry_count=0,
-            )
             logs.append(f"[Coordinator] LLM consult ERROR: {e!r}. Majority kept.")
         logs.append("")
 

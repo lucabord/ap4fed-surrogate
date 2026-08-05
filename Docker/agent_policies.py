@@ -44,6 +44,14 @@ class AgentPolicyMixin(
         rationale_length: int = 0,
         timestamp_start: Optional[str] = None,
         timestamp_end: Optional[str] = None,
+        call_id: str = "",
+        attempt_id: int = 1,
+        max_output_tokens: int = 0,
+        finish_reason: str = "",
+        provider: str = "",
+        request_id: str = "",
+        error_type: str = "",
+        error_message: str = "",
     ) -> None:
         """Add the telemetry of one agent call to the in-memory buffer."""
 
@@ -55,6 +63,8 @@ class AgentPolicyMixin(
                 "Experiment ID": os.environ.get("AP4FED_EXPERIMENT_ID") or os.environ.get("EXPERIMENT_ID") or "default_experiment",
                 "FL Round": round_id if round_id is not None else "",
                 "Run ID": os.environ.get("AP4FED_RUN_ID") or os.environ.get("RUN_ID") or "default_run",
+                "Call ID": call_id,
+                "Attempt ID": int(attempt_id or 1),
                 "Timestamp Start": timestamp_start,
                 "Timestamp End": timestamp_end,
                 "Prompt Tokens": int(prompt_tokens or 0),
@@ -68,6 +78,12 @@ class AgentPolicyMixin(
                 "Agent ID": agent_id if agent_id is not None else "",
                 "Policy": policy or "",
                 "Rationale Length": int(rationale_length or 0),
+                "Max Output Tokens": int(max_output_tokens or 0),
+                "Finish Reason": finish_reason or "",
+                "Provider": provider or "",
+                "Request ID": request_id or "",
+                "Error Type": error_type or "",
+                "Error Message": error_message or "",
             }
         )
         
@@ -82,6 +98,8 @@ class AgentPolicyMixin(
             "Experiment ID",
             "FL Round",
             "Run ID",
+            "Call ID",
+            "Attempt ID",
             "Timestamp Start",
             "Timestamp End",
             "Prompt Tokens",
@@ -95,6 +113,12 @@ class AgentPolicyMixin(
             "Agent ID",
             "Policy",
             "Rationale Length",
+            "Max Output Tokens",
+            "Finish Reason",
+            "Provider",
+            "Request ID",
+            "Error Type",
+            "Error Message",
         ]
         write_header = not os.path.exists(agent_metrics_path)
         with open(agent_metrics_path, "a", newline="", encoding="utf-8") as handle:

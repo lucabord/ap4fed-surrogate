@@ -14,6 +14,7 @@ class DebateAgentPolicyMixin:
             _sa_aggregate_round,
             _sa_build_prompt,
             _sa_call_ollama,
+            _sa_call_with_retry,
             _sa_generate_with_retry,
             _sa_latest_round_csv,
             _sa_mode_from_policy,
@@ -68,32 +69,20 @@ class DebateAgentPolicyMixin:
                         prompt = base_prompt
 
                     options = {"temperature": t, "top_p": 0.95, "num_ctx": 8192}
-                    raw = _sa_call_ollama(
+                    response = _sa_call_with_retry(
                         MODEL,
                         prompt,
                         self.sa_ollama_urls,
-                        force_json=True,
                         options=options,
-                        return_metadata=True,
+                        metrics_sink=self,
+                        round_id=current_round,
+                        policy="debate",
+                        role=f"agent_turn_{turn}",
+                        agent_id=i,
+                        call_id=f"round_{current_round}:debate:turn_{turn}:agent_{i}",
+                        require_decision_json=True,
                     )
-                    if isinstance(raw, dict):
-                        self._record_agent_metric(
-                            round_id=current_round,
-                            policy="debate",
-                            role="agent",
-                            agent_id=i,
-                            model=MODEL,
-                            prompt_tokens=int((raw.get("usage") or {}).get("prompt_tokens", 0) or 0),
-                            completion_tokens=int((raw.get("usage") or {}).get("completion_tokens", 0) or 0),
-                            total_tokens=int((raw.get("usage") or {}).get("total_tokens", 0) or 0),
-                            latency_ms=raw.get("latency_ms"),
-                            success=bool(raw.get("success", True)),
-                            retry_count=0,
-                            rationale_length=len((raw.get("content") or "").strip()),
-                            timestamp_start=raw.get("timestamp_start"),
-                            timestamp_end=raw.get("timestamp_end"),
-                        )
-                        raw = raw.get("content", "")
+                    raw = response.get("content", "")
                     d_i, r_i, _ = _sa_parse_output(raw)
 
                     d_i = d_i or {}
@@ -126,10 +115,6 @@ class DebateAgentPolicyMixin:
                         debate_history_lines.append(f"[Turn {turn} / Agent {i} Rationale] {short_rat}")
 
                 except Exception as e:
-                    self._record_agent_metric(
-                        round_id=current_round, policy="debate", role="agent",
-                        agent_id=i, model=MODEL, success=False, retry_count=0,
-                    )
                     agent_decisions.append({})
                     agent_rationales.append("")
                     logs.append(f"[Debate][Turn {turn}] Agent {i} ERROR: {e!r}")

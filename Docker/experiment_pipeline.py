@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """THESIS-ONLY FILE: run and validate a complete AP4Fed campaign.
 
-This file does not exist upstream. It orchestrates the required 10 text and 10
-image runs, archives each run separately, supports safe resume, and produces
+This file does not exist upstream. It orchestrates the requested text and image
+runs, archives each run separately, supports safe resume, and produces
 per-modality telemetry summaries in ``thesis-experiments``.
 """
 
@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import statistics
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,14 +29,20 @@ REQUIRED_AGENT_FIELDS = {
     "Prompt Tokens", "Completion Tokens", "Total Tokens",
     "Agent Latency (ms)", "Agent Model", "Agent Success",
     "Agent Retry Count",
+    "Call ID", "Attempt ID", "Agent ID", "Max Output Tokens",
+    "Finish Reason", "Provider", "Error Type", "Error Message",
 }
+FL_METRICS = (
+    "Train Loss", "Train Accuracy", "Train F1",
+    "Val Loss", "Val Accuracy", "Val F1",
+)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("experiment_id", help="Stable ID, e.g. EXP002_C1_CACHE")
     parser.add_argument("--results-repo", required=True, type=Path)
-    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--runs", type=int, default=10, help="Independent runs per modality")
     parser.add_argument("--modalities", nargs="+", choices=("testo", "immagine"), default=("testo", "immagine"))
     parser.add_argument("--config-dir", type=Path, default=HERE / "experiment_configs")
     parser.add_argument("--skip-build", action="store_true")
@@ -69,10 +76,27 @@ def validate_config(config: dict, modality: str) -> None:
         raise ValueError(f"{modality}: config must contain exactly 10 FL rounds")
     if int(config.get("clients", 0)) != 5 or int(config.get("clients_per_round", 0)) != 5:
         raise ValueError(f"{modality}: config must use 5 clients and 5 clients per round")
-    datasets = {str(c.get("dataset", "")).upper() for c in config.get("client_details", [])}
-    is_text = datasets == {"AGNEWS"}
-    if (modality == "testo") != is_text:
+    clients = config.get("client_details", [])
+    if len(clients) != 5:
+        raise ValueError(f"{modality}: client_details must contain exactly 5 clients")
+    datasets = {str(c.get("dataset", "")).upper() for c in clients}
+    expected_dataset = {"AGNEWS"} if modality == "testo" else {"FASHIONMNIST"}
+    if datasets != expected_dataset:
         raise ValueError(f"{modality}: unexpected datasets {sorted(datasets)}")
+    distributions = [str(c.get("data_distribution_type", "")).strip().lower() for c in clients]
+    if distributions.count("iid") != 2 or distributions.count("non-iid") != 3:
+        raise ValueError(f"{modality}: expected 2 IID clients and 3 non-IID clients")
+    settings = config.get("llm_settings") or {}
+    max_tokens = int(settings.get("max_output_tokens", 0))
+    if not 1 <= max_tokens <= 4096:
+        raise ValueError(f"{modality}: max_output_tokens must be between 1 and 4096")
+    if int(settings.get("timeout_seconds", 0)) <= 0:
+        raise ValueError(f"{modality}: timeout_seconds must be positive")
+    if int(settings.get("max_retries", -1)) < 0:
+        raise ValueError(f"{modality}: max_retries cannot be negative")
+    for field in ("input_cost_per_million_usd", "output_cost_per_million_usd"):
+        if float(settings.get(field, -1)) < 0:
+            raise ValueError(f"{modality}: {field} cannot be negative")
     compose_for(config)
 
 
@@ -99,7 +123,26 @@ def truthy(value: str) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes"}
 
 
-def validate_run(run_dir: Path, experiment_id: str, run_id: str) -> dict:
+def number(value: str, field: str, run_id: str) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"{run_id}: invalid numeric value for {field}: {value!r}") from exc
+
+
+def expected_logical_calls(config: dict) -> int | None:
+    decision_rounds = int(config["rounds"]) - 1
+    policy = str(config.get("adaptation", "")).lower()
+    if "voting" in policy:
+        return decision_rounds * 4
+    if "role" in policy:
+        return decision_rounds * 3
+    if "single" in policy:
+        return decision_rounds
+    return None
+
+
+def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -> dict:
     performance = run_dir / "FLwithAP_performance_metrics.csv"
     agent_metrics = run_dir / "FLwithAP_agent_metrics.csv"
     if not performance.exists() or not agent_metrics.exists():
@@ -114,17 +157,81 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str) -> dict:
         raise RuntimeError(f"{run_id}: agent metrics are empty")
     if any(row["Experiment ID"] != experiment_id or row["Run ID"] != run_id for row in rows):
         raise RuntimeError(f"{run_id}: experiment/run identifiers do not match")
-    failed = sum(not truthy(row["Agent Success"]) for row in rows)
+    for row in rows:
+        if not row["Call ID"] or not row["Agent ID"]:
+            raise RuntimeError(f"{run_id}: Call ID and Agent ID are required")
+        prompt = number(row["Prompt Tokens"], "Prompt Tokens", run_id)
+        completion = number(row["Completion Tokens"], "Completion Tokens", run_id)
+        total = number(row["Total Tokens"], "Total Tokens", run_id)
+        if abs((prompt + completion) - total) > 0.001:
+            raise RuntimeError(f"{run_id}: inconsistent token totals in {row['Call ID']}")
+        try:
+            datetime.fromisoformat(row["Timestamp Start"])
+            datetime.fromisoformat(row["Timestamp End"])
+        except ValueError as exc:
+            raise RuntimeError(f"{run_id}: invalid agent timestamp") from exc
+
+    calls = defaultdict(list)
+    for row in rows:
+        calls[row["Call ID"]].append(row)
+    expected = expected_logical_calls(config)
+    if expected is not None and len(calls) != expected:
+        raise RuntimeError(f"{run_id}: expected {expected} logical agent calls, found {len(calls)}")
+    failed_calls = sum(not any(truthy(row["Agent Success"]) for row in attempts) for attempts in calls.values())
+
+    with performance.open(newline="", encoding="utf-8") as handle:
+        performance_rows = list(csv.DictReader(handle))
+    if not performance_rows:
+        raise RuntimeError(f"{run_id}: performance metrics are empty")
+    rounds = {int(number(row.get("FL Round"), "FL Round", run_id)) for row in performance_rows if row.get("FL Round")}
+    expected_rounds = set(range(1, int(config["rounds"]) + 1))
+    if rounds != expected_rounds:
+        raise RuntimeError(f"{run_id}: expected FL rounds {sorted(expected_rounds)}, found {sorted(rounds)}")
+
+    final_round = max(rounds)
+    final_rows = [row for row in performance_rows if row.get("FL Round") and int(float(row["FL Round"])) == final_round]
+    fl_summary = {}
+    for field in FL_METRICS:
+        values = [number(row[field], field, run_id) for row in final_rows if row.get(field) not in (None, "")]
+        if not values:
+            raise RuntimeError(f"{run_id}: missing final {field}")
+        fl_summary[field.lower().replace(" ", "_")] = values[-1]
+
+    round_totals = {}
+    round_agent_times = {}
+    for row in performance_rows:
+        if not row.get("FL Round"):
+            continue
+        round_id = int(float(row["FL Round"]))
+        if row.get("Total Time of FL Round") not in (None, ""):
+            round_totals[round_id] = number(row["Total Time of FL Round"], "Total Time of FL Round", run_id)
+        if row.get("Agent Time (s)") not in (None, ""):
+            round_agent_times[round_id] = number(row["Agent Time (s)"], "Agent Time (s)", run_id)
+
+    failed_attempts = sum(not truthy(row["Agent Success"]) for row in rows)
+    prompt_tokens = sum(int(float(row["Prompt Tokens"] or 0)) for row in rows)
+    completion_tokens = sum(int(float(row["Completion Tokens"] or 0)) for row in rows)
+    settings = config.get("llm_settings") or {}
+    estimated_cost = (
+        prompt_tokens * float(settings.get("input_cost_per_million_usd", 0))
+        + completion_tokens * float(settings.get("output_cost_per_million_usd", 0))
+    ) / 1_000_000
     return {
-        "agent_calls": len(rows),
-        "successful_agent_calls": len(rows) - failed,
-        "failed_agent_calls": failed,
-        "agent_calls_all_successful": failed == 0,
-        "prompt_tokens": sum(int(float(row["Prompt Tokens"] or 0)) for row in rows),
-        "completion_tokens": sum(int(float(row["Completion Tokens"] or 0)) for row in rows),
-        "total_tokens": sum(int(float(row["Total Tokens"] or 0)) for row in rows),
+        "logical_agent_calls": len(calls),
+        "agent_attempts": len(rows),
+        "failed_agent_attempts": failed_attempts,
+        "agent_calls_all_successful": failed_calls == 0,
+        "failed_logical_agent_calls": failed_calls,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "estimated_llm_cost_usd": estimated_cost,
         "agent_latency_ms": sum(float(row["Agent Latency (ms)"] or 0) for row in rows),
-        "agent_retry_count": sum(int(float(row["Agent Retry Count"] or 0)) for row in rows),
+        "agent_retry_count": len(rows) - len(calls),
+        "truncated_attempts": sum(str(row["Finish Reason"]).lower() == "length" for row in rows),
+        "total_fl_time_s": sum(round_totals.values()),
+        "total_agent_time_s": sum(round_agent_times.values()),
+        **fl_summary,
     }
 
 
@@ -144,16 +251,47 @@ def write_average(modality_dir: Path, summaries: list[dict]) -> None:
         "runs_with_agent_failures": sum(
             not bool(summary["agent_calls_all_successful"]) for summary in summaries
         ),
-        "averages": {key: sum(values) / len(values) for key, values in numeric.items()},
+        "averages": {key: statistics.mean(values) for key, values in numeric.items()},
+        "statistics": {
+            key: {
+                "mean": statistics.mean(values),
+                "stddev": statistics.stdev(values) if len(values) > 1 else 0.0,
+                "median": statistics.median(values),
+                "min": min(values),
+                "max": max(values),
+            }
+            for key, values in numeric.items()
+        },
+        "campaign_totals": {
+            key: sum(numeric.get(key, []))
+            for key in (
+                "prompt_tokens", "completion_tokens", "total_tokens",
+                "estimated_llm_cost_usd", "agent_attempts",
+                "failed_agent_attempts", "agent_retry_count",
+            )
+        },
         "per_run": summaries,
     }
     (average_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def git_provenance(repo: Path) -> dict:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", *args], cwd=repo, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+
+    return {
+        "branch": git("branch", "--show-current"),
+        "commit": git("rev-parse", "HEAD"),
+        "dirty": bool(git("status", "--porcelain")),
+    }
+
+
 def main() -> int:
     args = parse_args()
-    if args.runs != 10:
-        raise ValueError("The thesis protocol requires exactly 10 runs")
+    if args.runs <= 0:
+        raise ValueError("--runs must be a positive integer")
     experiment_root = args.results_repo.resolve() / "experiments" / args.experiment_id
     experiment_exists = experiment_root.exists()
     if experiment_exists and not args.resume:
@@ -184,6 +322,12 @@ def main() -> int:
             "started_at": datetime.now(timezone.utc).isoformat(),
             "runs_per_modality": args.runs,
             "modalities": list(args.modalities),
+            "code": git_provenance(HERE.parent),
+            "llm": {
+                "model": load_json(configs[args.modalities[0]]).get("LLM"),
+                "provider": "nscale",
+                **(load_json(configs[args.modalities[0]]).get("llm_settings") or {}),
+            },
         }
     manifest["status"] = "running"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -201,7 +345,7 @@ def main() -> int:
                 log_path = modality_dir / f".{run_id}.log"
                 if run_dir.exists():
                     try:
-                        summary = validate_run(run_dir, args.experiment_id, run_id)
+                        summary = validate_run(run_dir, args.experiment_id, run_id, config)
                     except Exception as exc:
                         raise RuntimeError(
                             f"Cannot resume: {modality}/{run_id} exists but is incomplete "
@@ -224,6 +368,9 @@ def main() -> int:
                     "AP4FED_RUN_ID": run_id,
                     "AP4FED_GLOBAL_SEED": str(number),
                     "NUM_ROUNDS": str(config["rounds"]),
+                    "AP4FED_MAX_OUTPUT_TOKENS": str(config["llm_settings"]["max_output_tokens"]),
+                    "AP4FED_LLM_TIMEOUT_SECONDS": str(config["llm_settings"]["timeout_seconds"]),
+                    "AGENT_MAX_RETRIES": str(config["llm_settings"]["max_retries"]),
                 })
                 command = ["docker", "compose", "-f", str(compose), "up"]
                 if build_pending:
@@ -235,7 +382,7 @@ def main() -> int:
                     run_command(["docker", "compose", "-f", str(compose), "down"], env, log_path)
                 copy_run_outputs(run_dir, config_source, log_path)
                 log_path.unlink()
-                summaries.append({"run_id": run_id, **validate_run(run_dir, args.experiment_id, run_id)})
+                summaries.append({"run_id": run_id, **validate_run(run_dir, args.experiment_id, run_id, config)})
             write_average(modality_dir, summaries)
         manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
         manifest["status"] = "success"

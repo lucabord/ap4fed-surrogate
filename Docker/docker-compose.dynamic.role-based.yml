@@ -20,6 +20,9 @@ services:
       AP4FED_EXPERIMENT_ID: ${AP4FED_EXPERIMENT_ID}
       AP4FED_RUN_ID: ${AP4FED_RUN_ID}
       AP4FED_GLOBAL_SEED: ${AP4FED_GLOBAL_SEED}
+      AP4FED_MAX_OUTPUT_TOKENS: ${AP4FED_MAX_OUTPUT_TOKENS:-2048}
+      AP4FED_LLM_TIMEOUT_SECONDS: ${AP4FED_LLM_TIMEOUT_SECONDS:-180}
+      AGENT_MAX_RETRIES: ${AGENT_MAX_RETRIES:-0}
     networks:
     - flwr_network
     ports:
@@ -36,7 +39,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 5 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client1
     cpus: 5.0
     depends_on:
@@ -62,7 +65,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 5 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client2
     cpus: 5.0
     depends_on:
@@ -88,7 +91,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 5 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client3
     cpus: 5.0
     depends_on:
@@ -114,7 +117,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 5 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client4
     cpus: 3.0
     depends_on:
@@ -140,7 +143,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.client
-    command: sh -c "sleep 5 && python client.py"
+    command: sh -c "sleep 45 && python client.py"
     container_name: Client5
     cpus: 3.0
     depends_on:

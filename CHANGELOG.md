@@ -17,7 +17,7 @@ nuovi file di configurazione sono descritti qui.
 Le modifiche servono a:
 
 - eseguire l'inferenza LLM tramite Hugging Face invece di Ollama;
-- registrare token input/output, timestamp, latenza, retry ed esito;
+- registrare token input/output, timestamp, latenza, retry opzionali ed esito;
 - orchestrare 10 run testo e 10 run immagini;
 - conservare output separati e un riepilogo per modalità;
 - rendere ripetibili le run attraverso un seed propagato ai container;
@@ -35,27 +35,29 @@ Orchestratore della campagna sperimentale. Valida i template testo/immagine,
 avvia Docker Compose, separa `run_01` ... `run_10`, supporta `--resume`, crea il
 manifest e produce `average/summary.json`.
 
-Limitazione attuale: il summary aggrega la telemetria LLM, ma non tutte le
-metriche FL. La validazione controlla la presenza dei CSV e l'identità della
-run, ma non rende fallita la campagna quando una chiamata agente usa il fallback.
+Il summary aggrega telemetria LLM e metriche FL con media, deviazione standard,
+mediana, minimo e massimo. La validazione richiede 10 round completi; eventuali
+chiamate agentiche fallite restano telemetria e seguono il fallback delle policy
+AP4Fed invece di invalidare automaticamente la run.
 
 ### `Docker/hf_client.py`
 
-Adapter per il router Hugging Face. Legge `HF_TOKEN` dall'ambiente e, quando
-richiesto, restituisce contenuto, token, timestamp UTC, latenza e modello.
+Adapter per il router Hugging Face. Legge `HF_TOKEN` dall'ambiente, usa un limite
+configurabile di 2048 output token e restituisce usage, timestamp, latenza,
+provider, request ID e finish reason anche per le risposte non utilizzabili.
 
 ### `Docker/experiment_configs/testo.json`
 
-Template con 10 round, 5 client, AG News IID, MLP, voting e modello
+Template con 10 round, 5 client, AG News mixed IID/non-IID, MLP, voting e modello
 `deepseek-ai/DeepSeek-R1-Distill-Llama-8B`.
 
 ### `Docker/experiment_configs/immagine.json`
 
-Template equivalente per FashionMNIST IID e CNN 16k.
+Template equivalente per FashionMNIST mixed IID/non-IID e CNN 16k.
 
 ### `Docker/tests/test_agent_metrics.py`
 
-Test di regressione per metadata HF e retry/telemetria.
+Test di regressione per metadata HF, comportamento one-shot e telemetria.
 
 ### `README.md` e `CHANGELOG.md`
 
@@ -71,17 +73,17 @@ differenze dall'upstream.
 - `Docker/agent_policies.py`: aggiunge buffer, schema CSV e flush della
   telemetria.
 - `Docker/adaptation.py`: esegue il flush al termine di ogni decisione adattiva.
-- `Docker/agent_prompting.py`: aggiunge retry con backoff e inoltra i metadata al
-  recorder condiviso.
+- `Docker/agent_prompting.py`: conserva il comportamento one-shot dell'upstream
+  per default e inoltra i metadata al recorder condiviso.
 - `Docker/agent_policy_single.py`: collega single-agent a recorder e round.
 - `Docker/agent_policy_voting.py`: registra separatamente tre voter e
   coordinator.
 - `Docker/agent_policy_role.py`: registra ruolo e ID degli specialisti.
 - `Docker/agent_policy_debate.py`: registra agenti e turni di debate.
 
-I campi introdotti sono Experiment ID, Run ID, FL Round, timestamp start/end,
-prompt/completion/total token, latenza, modello, successo, retry, ruolo, agent
-ID, policy e lunghezza rationale.
+I campi includono Experiment ID, Run ID, FL Round, Call/Attempt ID, timestamp,
+token, latenza, modello, successo, retry, ruolo, Agent ID, policy, finish reason,
+provider, request ID ed eventuale errore.
 
 ### Backend LLM
 
@@ -171,14 +173,8 @@ Ogni modalità produce inoltre `average/summary.json`; l'esperimento produce
 
 - Nessuna strategia surrogate C1/W1/distillation è ancora presente nel branch
   `final_configuration`.
-- Il summary non calcola ancora medie e deviazioni standard di tutte le metriche
-  FL.
-- Le chiamate agente fallite sono annotate ma non invalidano automaticamente il
-  manifest.
-- Una risposta HF con reasoning ma senza `content` genera un fallback; i costi
-  della chiamata fallita possono risultare sottostimati nella telemetria.
-- La pipeline non impone il nome del branch e non salva automaticamente commit,
-  branch o stato dirty nel manifest.
+- La pipeline salva branch, commit e stato dirty, ma non crea automaticamente il
+  branch dell'esperimento.
 - `--commit-results` non crea un branch e non verifica preventivamente che
   `thesis-experiments` sia pulito.
 
