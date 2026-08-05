@@ -170,6 +170,42 @@ python3 Docker/experiment_pipeline.py EXP002_C1_CACHE \
 Controlla 10 round, 5 client, modalità/dataset e presenza del Compose della
 strategia. I valori `adaptation` supportati sono `voting`, `role` e `debate`.
 
+Per le baseline non-LLM (`never`, `random`, `expert_driven`) usare invece
+`baseline_pipeline.py`. Queste baseline non chiamano Hugging Face e non producono
+`FLwithAP_agent_metrics.csv`.
+
+```bash
+python3 Docker/baseline_pipeline.py EXP004_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine \
+  --dry-run
+```
+
+Campagna completa:
+
+```bash
+sudo env \
+  python3 Docker/baseline_pipeline.py EXP004_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine
+```
+
+Resume:
+
+```bash
+sudo env \
+  python3 Docker/baseline_pipeline.py EXP004_BASELINES \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --baselines never random expert_driven \
+  --modalities testo immagine \
+  --resume
+```
+
 ### 5. Eseguire testo e immagini
 
 Per mantenere il processo attivo dopo la disconnessione SSH è consigliato usare

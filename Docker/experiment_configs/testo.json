@@ -5,6 +5,13 @@
   "clients_per_round": 5,
   "adaptation": "voting",
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+  "llm_settings": {
+    "max_output_tokens": 4096,
+    "timeout_seconds": 180,
+    "max_retries": 0,
+    "input_cost_per_million_usd": 0.05,
+    "output_cost_per_million_usd": 0.05
+  },
   "patterns": {
     "client_registry": {"enabled": true, "params": {}},
     "client_selector": {"enabled": false, "params": {"selection_strategy": "Resource-Based", "selection_criteria": "CPU", "selection_value": 3}},
@@ -19,8 +26,8 @@
   "client_details": [
     {"client_id": 1, "cpu": 5, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
     {"client_id": 2, "cpu": 5, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
-    {"client_id": 3, "cpu": 5, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
-    {"client_id": 4, "cpu": 3, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
-    {"client_id": 5, "cpu": 3, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1}
+    {"client_id": 3, "cpu": 5, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
+    {"client_id": 4, "cpu": 3, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1},
+    {"client_id": 5, "cpu": 3, "ram": 2, "dataset": "AGNEWS", "data_distribution_type": "non-IID", "non_iid_alpha": 0.5, "data_persistence_type": "Same Data", "delay_combobox": "No", "model": "MLP", "epochs": 1}
   ]
 }
