@@ -436,7 +436,7 @@ def _sa_call_with_retry(
     require_decision_json: bool = False,
 ):
     call_ollama = _runtime_attr("_sa_call_ollama", _sa_call_ollama)
-    max_retries = max(0, int(os.environ.get("AGENT_MAX_RETRIES", "2")))
+    max_retries = max(0, int(os.environ.get("AGENT_MAX_RETRIES", "0")))
 
     for retry_count in range(max_retries + 1):
         attempt_id = retry_count + 1
@@ -452,18 +452,6 @@ def _sa_call_with_retry(
             if not isinstance(response, dict) or not response.get("success", True):
                 raise RuntimeError("Agent call returned an unsuccessful response")
             raw = str(response.get("content") or "").strip()
-            if not raw:
-                raise RuntimeError("Agent call returned empty content")
-            if str(response.get("finish_reason") or "").lower() == "length":
-                error = RuntimeError("Agent response was truncated at max_output_tokens")
-                error.metadata = response
-                raise error
-            if require_decision_json:
-                _, _, valid = _runtime_attr("_sa_parse_output", _sa_parse_output)(raw)
-                if not valid:
-                    error = RuntimeError("Agent response does not contain a valid decision JSON")
-                    error.metadata = response
-                    raise error
 
             if metrics_sink is not None:
                 usage = response.get("usage") or {}
@@ -536,8 +524,8 @@ def _sa_generate_with_retry(
     agent_id=None,
     call_id: str = "",
 ):
-    # THESIS CHANGE: unlike upstream's one-shot call, this fork retries
-    # transient failures and records the final outcome in the shared sink.
+    # THESIS CHANGE: preserve upstream's one-shot behavior by default while
+    # recording the outcome in the shared telemetry sink.
     build_prompt = _runtime_attr("_sa_build_prompt", _sa_build_prompt)
     parse_output = _runtime_attr("_sa_parse_output", _sa_parse_output)
     p = build_prompt(mode, config, last_round, agg, ap_prev)

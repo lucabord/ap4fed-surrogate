@@ -92,18 +92,16 @@ def test_validate_run_and_write_average(tmp_path):
     assert payload["statistics"]["val_accuracy"]["stddev"] == 0.0
 
 
-def test_validate_run_rejects_failed_logical_call(tmp_path):
+def test_validate_run_records_failed_logical_call_without_rejecting(tmp_path):
     run_dir = _valid_run(tmp_path)
     metrics = run_dir / "FLwithAP_agent_metrics.csv"
     rows = list(csv.DictReader(metrics.open(newline="", encoding="utf-8")))
     rows[0]["Agent Success"] = "False"
     _write_csv(metrics, rows[0].keys(), rows)
 
-    try:
-        experiment_pipeline.validate_run(
-            run_dir, "EXP_TEST", "run_01", {"rounds": 10, "adaptation": "voting"}
-        )
-    except RuntimeError as exc:
-        assert "logical agent calls failed" in str(exc)
-    else:
-        raise AssertionError("failed logical call should invalidate the run")
+    summary = experiment_pipeline.validate_run(
+        run_dir, "EXP_TEST", "run_01", {"rounds": 10, "adaptation": "voting"}
+    )
+
+    assert summary["failed_logical_agent_calls"] == 1
+    assert summary["agent_calls_all_successful"] is False

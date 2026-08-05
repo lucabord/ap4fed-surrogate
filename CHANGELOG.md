@@ -17,7 +17,7 @@ nuovi file di configurazione sono descritti qui.
 Le modifiche servono a:
 
 - eseguire l'inferenza LLM tramite Hugging Face invece di Ollama;
-- registrare token input/output, timestamp, latenza, retry ed esito;
+- registrare token input/output, timestamp, latenza, retry opzionali ed esito;
 - orchestrare 10 run testo e 10 run immagini;
 - conservare output separati e un riepilogo per modalità;
 - rendere ripetibili le run attraverso un seed propagato ai container;
@@ -36,8 +36,9 @@ avvia Docker Compose, separa `run_01` ... `run_10`, supporta `--resume`, crea il
 manifest e produce `average/summary.json`.
 
 Il summary aggrega telemetria LLM e metriche FL con media, deviazione standard,
-mediana, minimo e massimo. La validazione richiede 10 round completi e nessuna
-decisione logica fallita dopo i retry.
+mediana, minimo e massimo. La validazione richiede 10 round completi; eventuali
+chiamate agentiche fallite restano telemetria e seguono il fallback delle policy
+AP4Fed invece di invalidare automaticamente la run.
 
 ### `Docker/hf_client.py`
 
@@ -56,7 +57,7 @@ Template equivalente per FashionMNIST mixed IID/non-IID e CNN 16k.
 
 ### `Docker/tests/test_agent_metrics.py`
 
-Test di regressione per metadata HF e retry/telemetria.
+Test di regressione per metadata HF, comportamento one-shot e telemetria.
 
 ### `README.md` e `CHANGELOG.md`
 
@@ -72,8 +73,8 @@ differenze dall'upstream.
 - `Docker/agent_policies.py`: aggiunge buffer, schema CSV e flush della
   telemetria.
 - `Docker/adaptation.py`: esegue il flush al termine di ogni decisione adattiva.
-- `Docker/agent_prompting.py`: aggiunge retry con backoff e inoltra i metadata al
-  recorder condiviso.
+- `Docker/agent_prompting.py`: conserva il comportamento one-shot dell'upstream
+  per default e inoltra i metadata al recorder condiviso.
 - `Docker/agent_policy_single.py`: collega single-agent a recorder e round.
 - `Docker/agent_policy_voting.py`: registra separatamente tre voter e
   coordinator.

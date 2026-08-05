@@ -34,7 +34,7 @@ La configurazione corrente di riferimento usa:
 - `deepseek-ai/DeepSeek-R1-Distill-Llama-8B`
 - `max_output_tokens: 4096`
 - `timeout_seconds: 180`
-- `max_retries: 2`
+- `max_retries: 0`
 
 ## File importanti
 
@@ -117,7 +117,7 @@ Campi principali:
   "llm_settings": {
     "max_output_tokens": 4096,
     "timeout_seconds": 180,
-    "max_retries": 2
+    "max_retries": 0
   }
 }
 ```
@@ -244,7 +244,7 @@ La pipeline scrive qui:
 
 `manifest.json` contiene ID, timestamp, commit, stato, modello LLM e numero di
 run. `average/summary.json` contiene medie, deviazioni standard, costi stimati,
-retry, troncamenti e metriche finali FL.
+tentativi agentici falliti, troncamenti e metriche finali FL.
 
 ## Controlli finali
 
@@ -263,7 +263,8 @@ Controlla che:
 - ci siano 5 run per `testo` e 5 run per `immagine`, oppure il numero scelto con `--runs`
 - ogni run abbia `config.json`, `execution.log`, metriche FL e metriche agente
 - i CSV FL arrivino al round 10
-- le chiamate agente abbiano almeno un tentativo riuscito per decisione logica
+- i CSV riportino eventuali chiamate agente fallite come telemetria; la run resta
+  valida se AP4Fed completa i 10 round
 - non siano stati committati token o credenziali
 
 ## Commit risultati
@@ -329,7 +330,8 @@ python3 Docker/experiment_pipeline.py CHECK \
 - `Refusing to overwrite existing experiment`: usa un nuovo ID o `--resume`.
 - `Agent response was truncated`: il modello ha finito i token di output.
 - `Agent response does not contain a valid decision JSON`: il modello ha risposto
-  senza JSON decisionale valido; il retry dovrebbe recuperare.
+  senza JSON decisionale valido; con `max_retries: 0` la policy AP4Fed gestisce il
+  caso tramite fallback/default.
 - spazio esaurito: controlla `df -h` e `docker system df`.
 
 ## Differenze da AP4Fed upstream

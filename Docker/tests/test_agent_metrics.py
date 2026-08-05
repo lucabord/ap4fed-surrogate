@@ -104,6 +104,79 @@ def test_generate_retries_and_records_final_attempt(monkeypatch):
     assert sink.rows[-1]["retry_count"] == 2
 
 
+def test_generate_uses_one_shot_by_default(monkeypatch):
+    import agent_prompting
+
+    calls = []
+
+    def fake_call(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError("upstream-style failure")
+
+    class Sink:
+        def __init__(self):
+            self.rows = []
+
+        def _record_agent_metric(self, **row):
+            self.rows.append(row)
+
+    monkeypatch.delenv("AGENT_MAX_RETRIES", raising=False)
+    monkeypatch.setattr(agent_prompting, "_sa_call_ollama", fake_call)
+    sink = Sink()
+
+    try:
+        agent_prompting._sa_generate_with_retry(
+            "model", "few", {}, 1, {}, {}, [], metrics_sink=sink, round_id=2
+        )
+    except RuntimeError as exc:
+        assert "upstream-style failure" in str(exc)
+    else:
+        raise AssertionError("one-shot failure should propagate to the AP4Fed policy")
+
+    assert len(calls) == 1
+    assert len(sink.rows) == 1
+    assert sink.rows[0]["success"] is False
+    assert sink.rows[0]["retry_count"] == 0
+
+
+def test_generate_preserves_upstream_parse_fallback(monkeypatch):
+    import agent_prompting
+
+    def fake_call(*args, **kwargs):
+        return {
+            "content": "not json",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            "latency_ms": 12.5,
+            "success": True,
+            "model": "model",
+            "timestamp_start": "2026-01-01T00:00:00+00:00",
+            "timestamp_end": "2026-01-01T00:00:01+00:00",
+            "finish_reason": "length",
+        }
+
+    class Sink:
+        def __init__(self):
+            self.rows = []
+
+        def _record_agent_metric(self, **row):
+            self.rows.append(row)
+
+    monkeypatch.delenv("AGENT_MAX_RETRIES", raising=False)
+    monkeypatch.setattr(agent_prompting, "_sa_call_ollama", fake_call)
+    sink = Sink()
+
+    decisions, rationale = agent_prompting._sa_generate_with_retry(
+        "model", "few", {}, 1, {}, {}, [], metrics_sink=sink, round_id=2
+    )
+
+    assert decisions["client_selector"] == "OFF"
+    assert decisions["message_compressor"] == "OFF"
+    assert decisions["heterogeneous_data_handler"] == "OFF"
+    assert "not json" in rationale
+    assert sink.rows[0]["success"] is True
+    assert sink.rows[0]["finish_reason"] == "length"
+
+
 def test_hf_missing_content_preserves_usage(monkeypatch):
     import hf_client
 

@@ -178,8 +178,6 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
     if expected is not None and len(calls) != expected:
         raise RuntimeError(f"{run_id}: expected {expected} logical agent calls, found {len(calls)}")
     failed_calls = sum(not any(truthy(row["Agent Success"]) for row in attempts) for attempts in calls.values())
-    if failed_calls:
-        raise RuntimeError(f"{run_id}: {failed_calls} logical agent calls failed after retries")
 
     with performance.open(newline="", encoding="utf-8") as handle:
         performance_rows = list(csv.DictReader(handle))
@@ -223,6 +221,7 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
         "agent_attempts": len(rows),
         "failed_agent_attempts": failed_attempts,
         "agent_calls_all_successful": failed_calls == 0,
+        "failed_logical_agent_calls": failed_calls,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
