@@ -139,6 +139,20 @@ git pull --ff-only origin baselines_never_random_expdriven
 git status
 ```
 
+Per gli esperimenti LLM serve esportare il token Hugging Face nella stessa shell
+da cui si lancia la pipeline:
+
+```bash
+export HF_TOKEN="<token-hugging-face>"
+echo "$HF_TOKEN"
+```
+
+`export HF_TOKEN=...` vale solo per l'utente/sessione corrente. Se un altro
+utente entra nella VM, deve esportare di nuovo il token oppure passarlo
+direttamente nel comando `sudo env HF_TOKEN="..."`. Quando usi
+`sudo env HF_TOKEN="$HF_TOKEN"`, la variabile deve gia essere valorizzata nella
+shell corrente.
+
 ### Baseline senza LLM
 
 Queste baseline non usano Hugging Face e non richiedono `HF_TOKEN`:
