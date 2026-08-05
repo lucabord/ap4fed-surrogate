@@ -293,7 +293,6 @@ python3 Docker/experiment_pipeline.py EXP003_MIXED_V6 \
   --results-repo ~/TESI/thesis-experiments \
   --runs 5
 ```
-
 Con `--runs 5` vengono eseguite 10 run totali: 5 `testo` e 5 `immagine`.
 Con il default `--runs 10` vengono eseguite 20 run totali.
 
