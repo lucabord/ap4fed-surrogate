@@ -22,3 +22,7 @@ AGENT_METRICS_CSV_FILE = os.environ.get(
     "AP4FED_AGENT_METRICS_CSV_FILE",
     os.path.join(PERFORMANCE_DIR, "FLwithAP_agent_metrics.csv"),
 )
+CACHING_DECISIONS_CSV_FILE = os.environ.get(
+    "AP4FED_CACHING_DECISIONS_CSV_FILE",
+    os.path.join(PERFORMANCE_DIR, "FLwithAP_caching_decisions.csv"),
+)

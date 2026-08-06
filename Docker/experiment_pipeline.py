@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -36,6 +37,23 @@ FL_METRICS = (
     "Train Loss", "Train Accuracy", "Train F1",
     "Val Loss", "Val Accuracy", "Val F1",
 )
+CACHING_FEATURE_NAMES = [
+    "mean_f1", "mean_training_time", "training_time_min", "training_time_max",
+    "mean_comm_time", "comm_time_min", "comm_time_max",
+    "mean_total_time_excl_agent", "mean_jsd",
+    "f1_delta", "training_time_delta", "comm_time_delta", "total_time_delta", "jsd_delta",
+    "round_progress", "cs_active", "mc_active", "hdh_active", "n_participating_clients",
+]
+CACHING_DECISION_FIELDS = [
+    "round", "decision_source", "fallback_reason", "fallback_strategy", "cache_updated",
+    "confidence", "distance_to_nearest", "nearest_round",
+    "cache_size_before", "cache_size_after", "cold_start_rounds", "confidence_threshold",
+    "state_valid", "missing_state_features",
+    *(f"state_{name}" for name in CACHING_FEATURE_NAMES),
+    "feature_weights", "decision_cs", "decision_mc", "decision_hdh",
+    "decision_selection_value", "surrogate_reasoning_time_seconds",
+    "fallback_llm_time_seconds", "total_decision_time_seconds",
+]
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,7 +81,12 @@ def load_json(path: Path) -> dict:
 
 def compose_for(config: dict) -> Path:
     policy = str(config.get("adaptation", "voting")).lower().replace("_", "-")
-    aliases = {"voting": "voting-based", "role": "role-based", "debate": "debate-based"}
+    aliases = {
+        "voting": "voting-based",
+        "role": "role-based",
+        "debate": "debate-based",
+        "caching": "voting-based",
+    }
     policy = aliases.get(policy, policy)
     path = HERE / f"docker-compose.dynamic.{policy}.yml"
     if not path.exists():
@@ -97,6 +120,21 @@ def validate_config(config: dict, modality: str) -> None:
     for field in ("input_cost_per_million_usd", "output_cost_per_million_usd"):
         if float(settings.get(field, -1)) < 0:
             raise ValueError(f"{modality}: {field} cannot be negative")
+    adaptation = str(config.get("adaptation", "")).lower().strip()
+    if adaptation == "caching":
+        fallback = str(config.get("caching_fallback", "voting")).lower().strip()
+        if fallback not in {"voting", "role", "debate"}:
+            raise ValueError(f"{modality}: invalid caching_fallback={fallback!r}")
+        cold_start = int(config.get("caching_cold_start_rounds", 5))
+        if not 1 <= cold_start < int(config["rounds"]):
+            raise ValueError(
+                f"{modality}: caching_cold_start_rounds must be between 1 and rounds - 1"
+            )
+        threshold = float(config.get("caching_confidence_threshold", 0.5))
+        if not 0.0 <= threshold <= 1.0:
+            raise ValueError(
+                f"{modality}: caching_confidence_threshold must be between 0 and 1"
+            )
     compose_for(config)
 
 
@@ -142,6 +180,186 @@ def expected_logical_calls(config: dict) -> int | None:
     return None
 
 
+def _validate_caching_rows(
+    run_dir: Path, run_id: str, config: dict, calls_by_round: dict[int, set[str]]
+) -> dict:
+    path = run_dir / "FLwithAP_caching_decisions.csv"
+    if not path.exists():
+        raise RuntimeError(f"{run_id}: missing FLwithAP_caching_decisions.csv")
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        fields = list(reader.fieldnames or [])
+        if fields != CACHING_DECISION_FIELDS:
+            expected_set = set(CACHING_DECISION_FIELDS)
+            actual_set = set(fields)
+            missing = sorted(expected_set - actual_set)
+            unexpected = sorted(actual_set - expected_set)
+            raise RuntimeError(
+                f"{run_id}: invalid caching CSV columns or order; "
+                f"missing={missing}, unexpected={unexpected}"
+            )
+        decision_rows = list(reader)
+
+    expected_rounds = list(range(1, int(config["rounds"])))
+    actual_rounds = [int(number(row["round"], "round", run_id)) for row in decision_rows]
+    if actual_rounds != expected_rounds:
+        raise RuntimeError(
+            f"{run_id}: expected caching decision rounds {expected_rounds}, found {actual_rounds}"
+        )
+
+    fallback_strategy = str(config.get("caching_fallback", "voting")).lower().strip()
+    configured_cold_start = int(config.get("caching_cold_start_rounds", 5))
+    configured_threshold = float(config.get("caching_confidence_threshold", 0.5))
+    confidence_values = []
+    distance_values = []
+    previous_cache_size = 0
+    for row, round_id in zip(decision_rows, actual_rounds):
+        source = row["decision_source"]
+        reason = row["fallback_reason"]
+        updated = row["cache_updated"]
+        state_valid = truthy(row["state_valid"])
+        before = int(number(row["cache_size_before"], "cache_size_before", run_id))
+        after = int(number(row["cache_size_after"], "cache_size_after", run_id))
+        if row["cache_updated"] not in {"YES", "NO"}:
+            raise RuntimeError(f"{run_id}: invalid cache_updated value in round {round_id}")
+        if row["state_valid"] not in {"true", "false"}:
+            raise RuntimeError(f"{run_id}: invalid state_valid value in round {round_id}")
+        if before != previous_cache_size:
+            raise RuntimeError(f"{run_id}: discontinuous cache size in round {round_id}")
+        previous_cache_size = after
+        if row["fallback_strategy"] != fallback_strategy:
+            raise RuntimeError(f"{run_id}: fallback strategy mismatch in round {round_id}")
+        if int(number(row["cold_start_rounds"], "cold_start_rounds", run_id)) != configured_cold_start:
+            raise RuntimeError(f"{run_id}: cold-start setting mismatch in round {round_id}")
+        row_threshold = number(row["confidence_threshold"], "confidence_threshold", run_id)
+        if not math.isclose(row_threshold, configured_threshold, abs_tol=1e-12):
+            raise RuntimeError(f"{run_id}: confidence threshold mismatch in round {round_id}")
+        if source not in {"CACHE", "LLM_FALLBACK"}:
+            raise RuntimeError(f"{run_id}: invalid decision source in round {round_id}")
+        if reason not in {"NONE", "cold_start", "low_confidence", "missing_state_feature"}:
+            raise RuntimeError(f"{run_id}: invalid fallback reason in round {round_id}")
+        should_update = source == "LLM_FALLBACK" and state_valid
+        if (updated == "YES") != should_update:
+            raise RuntimeError(f"{run_id}: invalid cache_updated invariant in round {round_id}")
+        expected_after = before + 1 if should_update else before
+        if after != expected_after:
+            raise RuntimeError(f"{run_id}: invalid cache size transition in round {round_id}")
+        if source == "CACHE" and (reason != "NONE" or updated != "NO"):
+            raise RuntimeError(f"{run_id}: cache hit has fallback metadata in round {round_id}")
+        if source == "LLM_FALLBACK" and reason == "NONE":
+            raise RuntimeError(f"{run_id}: fallback reason missing in round {round_id}")
+        if state_valid != (reason != "missing_state_feature"):
+            raise RuntimeError(f"{run_id}: state validity/reason mismatch in round {round_id}")
+        if state_valid and row["missing_state_features"]:
+            raise RuntimeError(f"{run_id}: valid state lists missing features in round {round_id}")
+        if not state_valid and not row["missing_state_features"]:
+            raise RuntimeError(f"{run_id}: invalid state omits missing features in round {round_id}")
+        if reason == "cold_start" and before >= configured_cold_start:
+            raise RuntimeError(f"{run_id}: cold-start fallback after cache warm-up in round {round_id}")
+        if reason == "low_confidence" and before < configured_cold_start:
+            raise RuntimeError(f"{run_id}: low-confidence fallback before cache warm-up in round {round_id}")
+        for field in ("decision_cs", "decision_mc", "decision_hdh"):
+            if row[field] not in {"ON", "OFF"}:
+                raise RuntimeError(f"{run_id}: invalid final decision in {field}, round {round_id}")
+        selection_value = row["decision_selection_value"]
+        if row["decision_cs"] == "ON":
+            parsed_selection = number(selection_value, "decision_selection_value", run_id)
+            if not parsed_selection.is_integer():
+                raise RuntimeError(f"{run_id}: non-integer selection_value in round {round_id}")
+        elif selection_value != "":
+            raise RuntimeError(f"{run_id}: CS is OFF with selection_value in round {round_id}")
+
+        weights = json.loads(row["feature_weights"])
+        if (
+            len(weights) != len(CACHING_FEATURE_NAMES)
+            or not all(math.isfinite(float(value)) and float(value) > 0.0 for value in weights)
+            or not math.isclose(sum(float(value) for value in weights), 1.0, rel_tol=1e-6, abs_tol=1e-6)
+        ):
+            raise RuntimeError(f"{run_id}: invalid feature weights in round {round_id}")
+        if state_valid:
+            for feature in CACHING_FEATURE_NAMES:
+                value = number(row[f"state_{feature}"], f"state_{feature}", run_id)
+                if not math.isfinite(value):
+                    raise RuntimeError(f"{run_id}: non-finite state feature in round {round_id}")
+        elif any(row[f"state_{feature}"] != "" for feature in CACHING_FEATURE_NAMES):
+            raise RuntimeError(f"{run_id}: invalid state contains imputed features in round {round_id}")
+
+        surrogate_time = number(
+            row["surrogate_reasoning_time_seconds"], "surrogate_reasoning_time_seconds", run_id
+        )
+        fallback_time = number(
+            row["fallback_llm_time_seconds"], "fallback_llm_time_seconds", run_id
+        )
+        total_time = number(
+            row["total_decision_time_seconds"], "total_decision_time_seconds", run_id
+        )
+        if min(surrogate_time, fallback_time, total_time) < 0.0 or not math.isclose(
+            surrogate_time + fallback_time, total_time, rel_tol=1e-6, abs_tol=1e-6
+        ):
+            raise RuntimeError(f"{run_id}: invalid caching timing in round {round_id}")
+
+        round_calls = calls_by_round.get(round_id, set())
+        if source == "CACHE" and round_calls:
+            raise RuntimeError(f"{run_id}: cache hit round {round_id} contains agent calls")
+        if source == "LLM_FALLBACK":
+            if fallback_strategy == "voting" and len(round_calls) != 4:
+                raise RuntimeError(f"{run_id}: voting fallback round {round_id} must have 4 calls")
+            if fallback_strategy == "role" and len(round_calls) != 3:
+                raise RuntimeError(f"{run_id}: role fallback round {round_id} must have 3 calls")
+            if fallback_strategy == "debate" and (
+                not round_calls or len(round_calls) % 3 != 0
+            ):
+                raise RuntimeError(
+                    f"{run_id}: debate fallback round {round_id} must have complete 3-call turns"
+                )
+
+        distance = number(row["distance_to_nearest"], "distance_to_nearest", run_id)
+        confidence = number(row["confidence"], "confidence", run_id)
+        if not 0.0 <= confidence <= 1.0 or distance < -1.0:
+            raise RuntimeError(f"{run_id}: invalid cache confidence/distance in round {round_id}")
+        if source == "CACHE" and confidence < configured_threshold:
+            raise RuntimeError(f"{run_id}: cache hit below confidence threshold in round {round_id}")
+        if reason == "low_confidence" and confidence >= configured_threshold:
+            raise RuntimeError(f"{run_id}: low-confidence fallback at/above threshold in round {round_id}")
+        if distance >= 0.0 and row["nearest_round"] == "":
+            raise RuntimeError(f"{run_id}: nearest round missing in round {round_id}")
+        if distance < 0.0 and row["nearest_round"] != "":
+            raise RuntimeError(f"{run_id}: nearest round present without a distance in round {round_id}")
+        if distance >= 0.0:
+            distance_values.append(distance)
+            confidence_values.append(confidence)
+
+    cache_hits = sum(row["decision_source"] == "CACHE" for row in decision_rows)
+    llm_fallbacks = len(decision_rows) - cache_hits
+    return {
+        "adaptive_decisions": len(decision_rows),
+        "cache_hits": cache_hits,
+        "llm_fallbacks": llm_fallbacks,
+        "cold_start_fallbacks": sum(row["fallback_reason"] == "cold_start" for row in decision_rows),
+        "low_confidence_fallbacks": sum(row["fallback_reason"] == "low_confidence" for row in decision_rows),
+        "missing_state_fallbacks": sum(
+            row["fallback_reason"] == "missing_state_feature" for row in decision_rows
+        ),
+        "valid_llm_cache_insertions": sum(row["cache_updated"] == "YES" for row in decision_rows),
+        "cache_hit_rate": cache_hits / len(decision_rows) if decision_rows else 0.0,
+        "final_cache_size": int(number(decision_rows[-1]["cache_size_after"], "cache_size_after", run_id)),
+        "mean_cache_confidence": statistics.mean(confidence_values) if confidence_values else 0.0,
+        "mean_cache_distance": statistics.mean(distance_values) if distance_values else 0.0,
+        "total_surrogate_reasoning_time_s": sum(
+            number(row["surrogate_reasoning_time_seconds"], "surrogate time", run_id)
+            for row in decision_rows
+        ),
+        "total_fallback_llm_time_s": sum(
+            number(row["fallback_llm_time_seconds"], "fallback time", run_id)
+            for row in decision_rows
+        ),
+        "total_caching_decision_time_s": sum(
+            number(row["total_decision_time_seconds"], "decision time", run_id)
+            for row in decision_rows
+        ),
+    }
+
+
 def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -> dict:
     performance = run_dir / "FLwithAP_performance_metrics.csv"
     agent_metrics = run_dir / "FLwithAP_agent_metrics.csv"
@@ -178,6 +396,10 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
     if expected is not None and len(calls) != expected:
         raise RuntimeError(f"{run_id}: expected {expected} logical agent calls, found {len(calls)}")
     failed_calls = sum(not any(truthy(row["Agent Success"]) for row in attempts) for attempts in calls.values())
+    calls_by_round = defaultdict(set)
+    for row in rows:
+        if row.get("FL Round") not in (None, ""):
+            calls_by_round[int(number(row["FL Round"], "FL Round", run_id))].add(row["Call ID"])
 
     with performance.open(newline="", encoding="utf-8") as handle:
         performance_rows = list(csv.DictReader(handle))
@@ -216,6 +438,10 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
         prompt_tokens * float(settings.get("input_cost_per_million_usd", 0))
         + completion_tokens * float(settings.get("output_cost_per_million_usd", 0))
     ) / 1_000_000
+    caching_summary = {}
+    if str(config.get("adaptation", "")).lower().strip() == "caching":
+        caching_summary = _validate_caching_rows(run_dir, run_id, config, calls_by_round)
+
     return {
         "logical_agent_calls": len(calls),
         "agent_attempts": len(rows),
@@ -231,6 +457,7 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
         "truncated_attempts": sum(str(row["Finish Reason"]).lower() == "length" for row in rows),
         "total_fl_time_s": sum(round_totals.values()),
         "total_agent_time_s": sum(round_agent_times.values()),
+        **caching_summary,
         **fl_summary,
     }
 
@@ -329,6 +556,19 @@ def main() -> int:
                 **(load_json(configs[args.modalities[0]]).get("llm_settings") or {}),
             },
         }
+    first_config = load_json(configs[args.modalities[0]])
+    if str(first_config.get("adaptation", "")).lower().strip() == "caching":
+        manifest.update({
+            "caching_fallback": first_config.get("caching_fallback", "voting"),
+            "caching_cold_start_rounds": int(
+                first_config.get("caching_cold_start_rounds", 5)
+            ),
+            "caching_confidence_threshold": float(
+                first_config.get("caching_confidence_threshold", 0.5)
+            ),
+            "caching_feature_names": CACHING_FEATURE_NAMES,
+            "caching_insertion_rule": "valid LLM fallback decisions only; cache hits are never inserted",
+        })
     manifest["status"] = "running"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     try:

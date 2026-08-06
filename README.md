@@ -268,6 +268,71 @@ sudo env HF_TOKEN="$HF_TOKEN" \
   --modalities testo immagine
 ```
 
+### C1: cache nearest-neighbor adattiva
+
+La policy `caching` costruisce una cache esclusivamente durante la run corrente.
+Le prime 5 decisioni valide usano il coordinamento LLM configurato; in seguito
+la policy riusa la decisione finale del vicino più prossimo quando la confidenza
+supera la soglia. Le decisioni provenienti dalla cache non vengono mai reinserite.
+
+Configurazione principale:
+
+```json
+{
+  "adaptation": "caching",
+  "caching_fallback": "voting",
+  "caching_cold_start_rounds": 5,
+  "caching_confidence_threshold": 0.5,
+  "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B"
+}
+```
+
+`caching_fallback` accetta `voting`, `role` o `debate`. La topologia Compose è
+quella voting-based; la strategia di fallback viene scelta internamente dalla
+policy.
+
+Dry run della campagna ufficiale (10 ripetizioni per modalità):
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token-hugging-face>"
+
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_C1_CACHE_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/caching \
+  --runs 10 \
+  --modalities testo immagine \
+  --dry-run
+```
+
+Campagna completa:
+
+```bash
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_C1_CACHE_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/caching \
+  --runs 10 \
+  --modalities testo immagine
+```
+
+Ripresa senza sovrascrivere run già complete e valide:
+
+```bash
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_C1_CACHE_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/caching \
+  --runs 10 \
+  --modalities testo immagine \
+  --resume
+```
+
+Ogni run caching archivia anche `FLwithAP_caching_decisions.csv`, con una riga
+per ciascuna delle 9 decisioni adattive, le 19 feature di stato, sorgente della
+decisione, diagnostica del vicino e tempi separati di surrogate e fallback LLM.
+
 Per riprendere una campagna LLM interrotta, rilancia lo stesso comando aggiungendo
 `--resume`. Per controllare solo configurazioni e percorsi, aggiungi `--dry-run`.
 
@@ -377,7 +442,8 @@ La pipeline scrive qui:
 │   │   ├── config.json
 │   │   ├── execution.log
 │   │   ├── FLwithAP_performance_metrics.csv
-│   │   └── FLwithAP_agent_metrics.csv
+│   │   ├── FLwithAP_agent_metrics.csv
+│   │   └── FLwithAP_caching_decisions.csv  # solo policy caching
 │   └── average/summary.json
 └── immagine/
     ├── run_01/

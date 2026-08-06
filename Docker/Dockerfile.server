@@ -40,6 +40,7 @@ COPY ollama_client.py /app/ollama_client.py
 COPY rationale_store.py /app/rationale_store.py
 COPY agent_policies.py /app/agent_policies.py
 COPY agent_policy_*.py /app/
+COPY surrogate_caching.py /app/surrogate_caching.py
 
 
 EXPOSE 8080

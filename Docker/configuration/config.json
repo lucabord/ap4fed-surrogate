@@ -3,8 +3,18 @@
     "rounds": 10,
     "clients": 5,
     "clients_per_round": 5,
-    "adaptation": "Random",
-    "LLM": "N/A (non-LLM baseline)",
+    "adaptation": "caching",
+    "caching_fallback": "voting",
+    "caching_cold_start_rounds": 5,
+    "caching_confidence_threshold": 0.5,
+    "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+    "llm_settings": {
+        "max_output_tokens": 4096,
+        "timeout_seconds": 180,
+        "max_retries": 0,
+        "input_cost_per_million_usd": 0.05,
+        "output_cost_per_million_usd": 0.05
+    },
     "patterns": {
         "client_registry": {
             "enabled": true,
@@ -23,7 +33,7 @@
             "params": {}
         },
         "message_compressor": {
-            "enabled": true,
+            "enabled": false,
             "params": {}
         },
         "model_co-versioning_registry": {
@@ -35,7 +45,7 @@
             "params": {}
         },
         "heterogeneous_data_handler": {
-            "enabled": true,
+            "enabled": false,
             "params": {}
         }
     },

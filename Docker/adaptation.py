@@ -53,12 +53,23 @@ class AdaptationManager(AgentPolicyMixin):
         self.default_config = default_config
         self.policy = str(default_config.get("adaptation", "None")).strip()
         self.total_rounds = int(default_config.get("rounds", 1))
+        self._last_round_agg = {}
+        self._previous_round_agg = {}
         self.enabled = enabled and (self.policy.lower() != "none")
         self.sa_model = default_config.get("LLM") or "llama3.2:1b"
         self.sa_ollama_urls = [
             default_config.get("ollama_base_url") or "http://host.docker.internal:11434",
             "http://localhost:11434",
         ]
+        if "caching" in self.policy.lower():
+            from surrogate_caching import CachingNearestNeighbor
+
+            self._caching_surrogate = CachingNearestNeighbor(
+                cold_start_rounds=int(default_config.get("caching_cold_start_rounds", 5)),
+                confidence_threshold=float(
+                    default_config.get("caching_confidence_threshold", 0.5)
+                ),
+            )
         if self.enabled:
             adaptation_config = json.load(open(adaptation_config_file, "r"))
             self.patterns = get_patterns(adaptation_config)
@@ -260,6 +271,8 @@ class AdaptationManager(AgentPolicyMixin):
             return self._decide_single_agent(base_config, current_round)
         if "random" in pol:
             return self._decide_random(base_config, current_round)
+        if "caching" in pol:
+            return self._decide_caching(base_config, current_round)
         if "voting" in pol:
             return self._decide_voting(base_config, current_round)
         if "role" in pol:
@@ -351,13 +364,20 @@ class AdaptationManager(AgentPolicyMixin):
             current_round = 1
         self._last_round_info = current_round
         try:
+            import pandas as pd
+
             _, last_csv = _sa_latest_round_csv()
-            if last_csv:
-                import pandas as pd
-                self._last_round_agg = _sa_aggregate_round(pd.read_csv(last_csv))
-            else:
-                self._last_round_agg = {}
+            if "caching" in (self.policy or "").lower():
+                live_csv = os.path.join(PERFORMANCE_DIR, "FLwithAP_performance_metrics.csv")
+                if os.path.exists(live_csv):
+                    last_csv = live_csv
+            new_current_agg = (
+                _sa_aggregate_round(pd.read_csv(last_csv)) if last_csv else {}
+            )
+            self._previous_round_agg = copy.deepcopy(self._last_round_agg or {})
+            self._last_round_agg = new_current_agg
         except Exception:
+            self._previous_round_agg = copy.deepcopy(self._last_round_agg or {})
             self._last_round_agg = {}
         is_last_round = current_round >= self.total_rounds
         if is_last_round:
@@ -370,7 +390,8 @@ class AdaptationManager(AgentPolicyMixin):
         next_config, decision_logs = self._decide_next_config(base_config, current_round)
         t_agents_finish = time.perf_counter()
         t_agent =  t_agents_finish - t_agents_start
-        self.adaptation_time = t_agent
+        if "caching" not in (self.policy or "").lower():
+            self.adaptation_time = t_agent
         
         for line in decision_logs:
             log(INFO, line)

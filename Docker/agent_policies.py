@@ -10,6 +10,7 @@ from agent_policy_debate import DebateAgentPolicyMixin
 from agent_policy_role import RoleAgentPolicyMixin
 from agent_policy_single import SingleAgentPolicyMixin
 from agent_policy_voting import VotingAgentPolicyMixin
+from agent_policy_caching import CachingAgentPolicyMixin
 
 
 class AgentPolicyMixin(
@@ -17,6 +18,7 @@ class AgentPolicyMixin(
     VotingAgentPolicyMixin,
     RoleAgentPolicyMixin,
     DebateAgentPolicyMixin,
+    CachingAgentPolicyMixin,
 ):
     # THESIS CHANGE: all methods below belong to the telemetry extension and
     # are shared by single, voting, role-based, and debate-based policies.
