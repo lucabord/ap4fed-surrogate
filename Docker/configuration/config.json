@@ -11,7 +11,7 @@
             "params": {}
         },
         "client_selector": {
-            "enabled": true,
+            "enabled": false,
             "params": {
                 "selection_strategy": "Resource-Based",
                 "selection_criteria": "CPU",
@@ -23,7 +23,7 @@
             "params": {}
         },
         "message_compressor": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         },
         "model_co-versioning_registry": {
