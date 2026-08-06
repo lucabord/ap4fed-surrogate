@@ -30,7 +30,6 @@ sole C1 caching, distillation o un surrogate white-box.
 ## File completamente nuovi
 
 ### `Docker/experiment_pipeline.py`
-
 Orchestratore della campagna sperimentale. Valida i template testo/immagine,
 avvia Docker Compose, separa `run_01` ... `run_10`, supporta `--resume`, crea il
 manifest e produce `average/summary.json`.
