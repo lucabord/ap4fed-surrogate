@@ -3,7 +3,7 @@
     "rounds": 10,
     "clients": 5,
     "clients_per_round": 5,
-    "adaptation": "None",
+    "adaptation": "Random",
     "LLM": "N/A (non-LLM baseline)",
     "patterns": {
         "client_registry": {
@@ -11,7 +11,7 @@
             "params": {}
         },
         "client_selector": {
-            "enabled": false,
+            "enabled": true,
             "params": {
                 "selection_strategy": "Resource-Based",
                 "selection_criteria": "CPU",
@@ -35,7 +35,7 @@
             "params": {}
         },
         "heterogeneous_data_handler": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         }
     },
@@ -46,64 +46,64 @@
             "client_id": 1,
             "cpu": 5,
             "ram": 2,
-            "dataset": "AGNEWS",
+            "dataset": "FashionMNIST",
             "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "Same Data",
             "delay_combobox": "No",
-            "model": "MLP",
+            "model": "CNN 16k",
             "epochs": 1
         },
         {
             "client_id": 2,
             "cpu": 5,
             "ram": 2,
-            "dataset": "AGNEWS",
+            "dataset": "FashionMNIST",
             "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "New Data",
             "delay_combobox": "No",
-            "model": "MLP",
+            "model": "CNN 16k",
             "epochs": 1
         },
         {
             "client_id": 3,
             "cpu": 5,
             "ram": 2,
-            "dataset": "AGNEWS",
+            "dataset": "FashionMNIST",
             "data_distribution_type": "IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "New Data",
             "delay_combobox": "Yes",
             "delay_min_seconds": 20,
             "delay_max_seconds": 50,
-            "model": "MLP",
+            "model": "CNN 16k",
             "epochs": 1
         },
         {
             "client_id": 4,
             "cpu": 3,
             "ram": 2,
-            "dataset": "AGNEWS",
+            "dataset": "FashionMNIST",
             "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "New Data",
             "delay_combobox": "Yes",
             "delay_min_seconds": 20,
             "delay_max_seconds": 50,
-            "model": "MLP",
+            "model": "CNN 16k",
             "epochs": 1
         },
         {
             "client_id": 5,
             "cpu": 3,
             "ram": 2,
-            "dataset": "AGNEWS",
+            "dataset": "FashionMNIST",
             "data_distribution_type": "IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "Same Data",
             "delay_combobox": "No",
-            "model": "MLP",
+            "model": "CNN 16k",
             "epochs": 1
         }
     ]
