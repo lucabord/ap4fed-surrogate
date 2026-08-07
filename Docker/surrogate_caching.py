@@ -1,4 +1,4 @@
-"""Within-run nearest-neighbor cache for authoritative LLM decisions."""
+"""THESIS-ONLY FILE: within-run nearest-neighbor cache for authoritative LLM decisions."""
 
 from __future__ import annotations
 

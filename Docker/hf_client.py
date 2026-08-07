@@ -13,11 +13,9 @@ import urllib.error
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, Union
 
-#these 2 values must be equal. 
-
-# fallback values for max_output_tokens and timeout_seconds if not set in the environment
-DEFAULT_MAX_OUTPUT_TOKENS = 20000
-# The maximum allowed value for max_output_tokens to prevent excessive resource usage
+# Fallback used when AP4FED_MAX_OUTPUT_TOKENS is not explicitly configured.
+DEFAULT_MAX_OUTPUT_TOKENS = 2048
+# Explicit configurations may request more, up to this safety limit.
 MAX_OUTPUT_TOKENS_LIMIT = 20000
 
 #provider

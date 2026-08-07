@@ -1,4 +1,4 @@
-"""Unit tests for the within-run adaptive nearest-neighbor surrogate."""
+"""THESIS-ONLY FILE: tests for the within-run adaptive nearest-neighbor surrogate."""
 
 import math
 import sys

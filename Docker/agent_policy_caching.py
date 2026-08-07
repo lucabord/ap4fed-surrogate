@@ -1,4 +1,4 @@
-"""Caching adaptation policy backed by authoritative within-run LLM labels."""
+"""THESIS-ONLY FILE: caching policy backed by authoritative within-run LLM labels."""
 
 from __future__ import annotations
 

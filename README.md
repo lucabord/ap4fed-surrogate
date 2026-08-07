@@ -275,6 +275,40 @@ Le prime 5 decisioni valide usano il coordinamento LLM configurato; in seguito
 la policy riusa la decisione finale del vicino più prossimo quando la confidenza
 supera la soglia. Le decisioni provenienti dalla cache non vengono mai reinserite.
 
+#### Funzionamento implementato
+
+Per ogni decisione successiva a un round FL viene costruito uno stato di 19
+feature, composto da:
+
+- 9 metriche del round corrente: F1, tempi medi/minimi/massimi di training e
+  comunicazione, tempo FL senza overhead dell'agente e JSD media tra i client;
+- 5 variazioni rispetto al round precedente per F1, training, comunicazione,
+  tempo FL senza agente e JSD;
+- 5 elementi di contesto: avanzamento della run, stato corrente di CS/MC/HDH e
+  numero di client partecipanti.
+
+`Agent Time (s)` viene sottratto da `Total Time of FL Round` prima di costruire
+lo stato, così il costo della policy non influenza la ricerca del vicino. La JSD
+è la media aritmetica dei valori finiti dei client, non l'ultimo valore presente.
+Dal secondo round, se manca una metrica corrente o precedente, lo stato è
+considerato invalido: viene eseguito il fallback LLM, ma la decisione non entra
+nella cache e nessun valore mancante viene sostituito artificialmente con zero.
+
+Durante il cold start la cache raccoglie soltanto le decisioni finali prodotte
+dal fallback LLM. Raggiunte `caching_cold_start_rounds` entry valide, le feature
+sono normalizzate con z-score usando media e deviazione standard della cache. La
+distanza è euclidea pesata; i pesi adattivi derivano dalla variabilità relativa
+delle feature e sono regolarizzati al 50% verso pesi uniformi. I pesi e le
+statistiche di normalizzazione vengono ricalcolati soltanto dopo una nuova
+decisione LLM valida.
+
+La confidenza del vicino è `1 / (1 + distanza)`. Se raggiunge
+`caching_confidence_threshold`, viene applicata una copia della decisione finale
+memorizzata, senza reinserirla. In caso contrario viene richiamata l'implementazione
+esistente di voting, role o debate. La cache non contiene voti individuali,
+razionali o passaggi intermedi. Quando Client Selector è ON, anche
+`selection_value` viene memorizzato e nuovamente validato prima dell'applicazione.
+
 Configurazione principale:
 
 ```json
@@ -331,7 +365,16 @@ sudo env HF_TOKEN="$HF_TOKEN" \
 
 Ogni run caching archivia anche `FLwithAP_caching_decisions.csv`, con una riga
 per ciascuna delle 9 decisioni adattive, le 19 feature di stato, sorgente della
-decisione, diagnostica del vicino e tempi separati di surrogate e fallback LLM.
+decisione, diagnostica del vicino, dimensione della cache, pesi adattivi e tempi
+separati di surrogate e fallback LLM. Il CSV contiene esclusivamente la decisione
+finale applicata; le chiamate e i razionali dei singoli agenti restano in
+`FLwithAP_agent_metrics.csv` e nei log esistenti.
+
+La pipeline controlla inoltre che ci siano esattamente 9 decisioni adattive in
+una run da 10 round, che la cache cresca soltanto dopo fallback LLM con stato
+valido e che i cache hit non generino nuove chiamate agente. I riepiloghi includono
+cache hit rate, conteggi dei diversi fallback, dimensione finale della cache,
+confidenza/distanza media e tempi totali di surrogate, fallback e decisione.
 
 Per riprendere una campagna LLM interrotta, rilancia lo stesso comando aggiungendo
 `--resume`. Per controllare solo configurazioni e percorsi, aggiungi `--dry-run`.
