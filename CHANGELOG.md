@@ -22,10 +22,12 @@ Le modifiche servono a:
 - conservare output separati e un riepilogo per modalità;
 - rendere ripetibili le run attraverso un seed propagato ai container;
 - evitare la corruzione della cache dataset condivisa tra cinque client;
+- eseguire D1 progressive handoff con regressioni logistiche run-local;
 - correggere alcuni problemi di integrazione necessari per la replica.
 
-Queste modifiche preparano l'infrastruttura sperimentale. Non implementano da
-sole C1 caching, distillation o un surrogate white-box.
+Queste modifiche includono ora D1 distillation. C1 caching resta separato dalla
+policy D1; il relativo builder a 19 feature e condiviso per rendere confrontabili
+i due surrogate.
 
 ## File completamente nuovi
 
@@ -46,6 +48,22 @@ Adapter per il router Hugging Face. Legge `HF_TOKEN` dall'ambiente, usa un limit
 configurabile di 2048 output token e restituisce usage, timestamp, latenza,
 provider, request ID e finish reason anche per le risposte non utilizzabili.
 
+### `Docker/surrogate_distillation.py`
+
+Dataset run-local e tre pipeline `StandardScaler` + `LogisticRegression`, una
+per pattern. I modelli usano solo decisioni finali etichettate dall'LLM e non
+vengono mai addestrati sulle proprie predizioni.
+
+### `Docker/agent_policy_distillation.py`
+
+Implementa teacher phase, handoff progressivo, fallback LLM, guardrail per
+`selection_value`, logging e `FLwithAP_distillation_decisions.csv`.
+
+### `Docker/surrogate_caching.py`
+
+Contiene il builder condiviso del vettore di stato C1/D1 a 19 feature e
+l'implementazione run-local nearest-neighbor usata dagli esperimenti C1.
+
 ### `Docker/experiment_configs/testo.json`
 
 Template con 10 round, 5 client, AG News mixed IID/non-IID, MLP, voting e modello
@@ -55,9 +73,24 @@ Template con 10 round, 5 client, AG News mixed IID/non-IID, MLP, voting e modell
 
 Template equivalente per FashionMNIST mixed IID/non-IID e CNN 16k.
 
+### `Docker/experiment_configs/distillation/testo.json` e `immagine.json`
+
+Template D1 con fallback voting, `K=3`, intervallo di incertezza `[0.35, 0.65]`,
+regolarizzazione `C=0.1` e feature mode `paper_3`.
+
+Il fallback D1 può essere scelto per campagna con
+`--distillation-fallback voting|role|debate`; il runner usa il relativo file
+Compose e salva la configurazione effettiva dentro ogni run.
+
 ### `Docker/tests/test_agent_metrics.py`
 
 Test di regressione per metadata HF, comportamento one-shot e telemetria.
+
+### Test D1
+
+`Docker/tests/test_surrogate_distillation.py` e
+`Docker/tests/test_agent_policy_distillation.py` verificano readiness,
+incertezza, fallback, assenza di self-training, guardrail CS e schema CSV.
 
 ### `README.md` e `CHANGELOG.md`
 

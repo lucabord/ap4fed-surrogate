@@ -1,9 +1,11 @@
-"""Regression tests for strict run validation and FL aggregation."""
+"""THESIS-ONLY FILE: regression tests for run validation and FL aggregation."""
 
 import csv
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +79,52 @@ def _valid_run(tmp_path):
     return run_dir
 
 
+def _write_distillation_decisions(run_dir, surrogate_rounds=()):
+    fields = sorted(experiment_pipeline.REQUIRED_DISTILLATION_FIELDS)
+    rows = []
+    training_examples = 0
+    for round_id in range(1, 10):
+        source = "SURROGATE" if round_id in surrogate_rounds else "LLM_FALLBACK"
+        before = training_examples
+        if source == "LLM_FALLBACK":
+            training_examples += 1
+        if round_id <= 3:
+            reason = "teacher_phase"
+        elif source == "SURROGATE":
+            reason = "NONE"
+        else:
+            reason = "model_not_ready"
+        row = {field: "" for field in fields}
+        row.update({
+            "round": round_id,
+            "decision_source": source,
+            "fallback_reason": reason,
+            "fallback_strategy": "voting",
+            "teacher_phase": str(round_id <= 3).lower(),
+            "state_valid": "true",
+            "training_examples_before": before,
+            "training_examples_after": training_examples,
+            "models_ready": str(source == "SURROGATE").lower(),
+            "distillation_teacher_rounds": 3,
+            "uncertainty_low": 0.35,
+            "uncertainty_high": 0.65,
+            "regularization_c": 0.1,
+            "retrain_policy": "every_llm_label",
+            "feature_mode": "paper_3",
+            "decision_cs": "OFF",
+            "decision_mc": "ON",
+            "decision_hdh": "OFF",
+            "confidence_cs": 0.9 if source == "SURROGATE" else "",
+            "confidence_mc": 0.9 if source == "SURROGATE" else "",
+            "confidence_hdh": 0.8 if source == "SURROGATE" else "",
+            "surrogate_reasoning_time_seconds": 0.01,
+            "fallback_llm_time_seconds": 0 if source == "SURROGATE" else 2.0,
+            "total_decision_time_seconds": 0.01 if source == "SURROGATE" else 2.01,
+        })
+        rows.append(row)
+    _write_csv(run_dir / "FLwithAP_distillation_decisions.csv", fields, rows)
+
+
 def test_validate_run_and_write_average(tmp_path):
     run_dir = _valid_run(tmp_path)
     config = {"rounds": 10, "adaptation": "voting"}
@@ -105,3 +153,58 @@ def test_validate_run_records_failed_logical_call_without_rejecting(tmp_path):
 
     assert summary["failed_logical_agent_calls"] == 1
     assert summary["agent_calls_all_successful"] is False
+
+
+def test_validate_distillation_run_with_surrogate_handoff(tmp_path):
+    run_dir = _valid_run(tmp_path)
+    metrics = run_dir / "FLwithAP_agent_metrics.csv"
+    agent_rows = list(csv.DictReader(metrics.open(newline="", encoding="utf-8")))
+    agent_rows = [row for row in agent_rows if int(row["FL Round"]) != 4]
+    _write_csv(metrics, agent_rows[0].keys(), agent_rows)
+    _write_distillation_decisions(run_dir, surrogate_rounds={4})
+    config = {
+        "rounds": 10,
+        "adaptation": "distillation",
+        "distillation_teacher_rounds": 3,
+    }
+
+    summary = experiment_pipeline.validate_run(run_dir, "EXP_TEST", "run_01", config)
+
+    assert summary["adaptive_decisions"] == 9
+    assert summary["surrogate_decisions"] == 1
+    assert summary["llm_fallbacks"] == 8
+    assert summary["surrogate_decision_rate"] == pytest.approx(1 / 9)
+    assert summary["final_training_examples"] == 8
+
+
+def test_validate_distillation_rejects_training_on_surrogate_prediction(tmp_path):
+    run_dir = _valid_run(tmp_path)
+    metrics = run_dir / "FLwithAP_agent_metrics.csv"
+    agent_rows = list(csv.DictReader(metrics.open(newline="", encoding="utf-8")))
+    agent_rows = [row for row in agent_rows if int(row["FL Round"]) != 4]
+    _write_csv(metrics, agent_rows[0].keys(), agent_rows)
+    _write_distillation_decisions(run_dir, surrogate_rounds={4})
+    decisions = run_dir / "FLwithAP_distillation_decisions.csv"
+    rows = list(csv.DictReader(decisions.open(newline="", encoding="utf-8")))
+    rows[3]["training_examples_after"] = str(int(rows[3]["training_examples_before"]) + 1)
+    _write_csv(decisions, rows[0].keys(), rows)
+
+    with pytest.raises(RuntimeError, match="invalid surrogate update"):
+        experiment_pipeline.validate_run(
+            run_dir,
+            "EXP_TEST",
+            "run_01",
+            {"rounds": 10, "adaptation": "distillation", "distillation_teacher_rounds": 3},
+        )
+
+
+def test_distillation_fallback_selects_matching_compose():
+    for fallback, compose_name in (
+        ("voting", "docker-compose.dynamic.voting-based.yml"),
+        ("role", "docker-compose.dynamic.role-based.yml"),
+        ("debate", "docker-compose.dynamic.debate-based.yml"),
+    ):
+        assert experiment_pipeline.compose_for({
+            "adaptation": "distillation",
+            "distillation_fallback": fallback,
+        }).name == compose_name

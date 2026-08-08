@@ -40,6 +40,8 @@ COPY ollama_client.py /app/ollama_client.py
 COPY rationale_store.py /app/rationale_store.py
 COPY agent_policies.py /app/agent_policies.py
 COPY agent_policy_*.py /app/
+# THESIS CHANGE: ship the run-local surrogate implementations with the server.
+COPY surrogate_*.py /app/
 
 
 EXPOSE 8080

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -32,6 +33,28 @@ REQUIRED_AGENT_FIELDS = {
     "Call ID", "Attempt ID", "Agent ID", "Max Output Tokens",
     "Finish Reason", "Provider", "Error Type", "Error Message",
 }
+DISTILLATION_STATE_FEATURES = (
+    "mean_f1", "mean_training_time", "training_time_min", "training_time_max",
+    "mean_comm_time", "comm_time_min", "comm_time_max",
+    "mean_total_time_excl_agent", "mean_jsd", "f1_delta", "training_time_delta",
+    "comm_time_delta", "total_time_delta", "jsd_delta", "round_progress",
+    "cs_active", "mc_active", "hdh_active", "n_participating_clients",
+    "number_of_lowspec_clients",
+)
+REQUIRED_DISTILLATION_FIELDS = {
+    "round", "decision_source", "fallback_reason", "fallback_strategy",
+    "teacher_phase", "state_valid", "missing_state_features",
+    "training_examples_before", "training_examples_after", "models_ready",
+    "not_ready_patterns", "uncertain_patterns", "distillation_teacher_rounds",
+    "uncertainty_low", "uncertainty_high", "regularization_c", "retrain_policy",
+    "feature_mode", "decision_cs", "decision_mc", "decision_hdh",
+    "decision_selection_value", "prob_cs_on", "prob_mc_on", "prob_hdh_on",
+    "confidence_cs", "confidence_mc", "confidence_hdh", "selected_features_cs",
+    "selected_features_mc", "selected_features_hdh",
+    "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds",
+    "total_decision_time_seconds",
+    *{f"state_{name}" for name in DISTILLATION_STATE_FEATURES},
+}
 FL_METRICS = (
     "Train Loss", "Train Accuracy", "Train F1",
     "Val Loss", "Val Accuracy", "Val F1",
@@ -45,6 +68,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=10, help="Independent runs per modality")
     parser.add_argument("--modalities", nargs="+", choices=("testo", "immagine"), default=("testo", "immagine"))
     parser.add_argument("--config-dir", type=Path, default=HERE / "experiment_configs")
+    parser.add_argument(
+        "--distillation-fallback",
+        choices=("voting", "role", "debate"),
+        help="D1 fallback policy used when the surrogate cannot decide",
+    )
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument(
         "--resume",
@@ -63,7 +91,14 @@ def load_json(path: Path) -> dict:
 
 def compose_for(config: dict) -> Path:
     policy = str(config.get("adaptation", "voting")).lower().replace("_", "-")
-    aliases = {"voting": "voting-based", "role": "role-based", "debate": "debate-based"}
+    if policy == "distillation":
+        policy = str(config.get("distillation_fallback", "voting")).lower().strip()
+    aliases = {
+        "voting": "voting-based",
+        "role": "role-based",
+        "debate": "debate-based",
+        "caching": "voting-based",
+    }
     policy = aliases.get(policy, policy)
     path = HERE / f"docker-compose.dynamic.{policy}.yml"
     if not path.exists():
@@ -97,6 +132,29 @@ def validate_config(config: dict, modality: str) -> None:
     for field in ("input_cost_per_million_usd", "output_cost_per_million_usd"):
         if float(settings.get(field, -1)) < 0:
             raise ValueError(f"{modality}: {field} cannot be negative")
+    policy = str(config.get("adaptation", "")).strip().lower()
+    if policy == "distillation":
+        fallback = str(config.get("distillation_fallback", "voting")).strip().lower()
+        if fallback not in {"voting", "role", "debate"}:
+            raise ValueError(f"{modality}: invalid distillation_fallback={fallback!r}")
+        teacher_rounds = int(config.get("distillation_teacher_rounds", 3))
+        if not 1 <= teacher_rounds < int(config["rounds"]):
+            raise ValueError(f"{modality}: distillation_teacher_rounds must satisfy 1 <= K < rounds")
+        uncertainty_low = float(config.get("distillation_uncertainty_low", 0.35))
+        uncertainty_high = float(config.get("distillation_uncertainty_high", 0.65))
+        if not 0.0 <= uncertainty_low < uncertainty_high <= 1.0:
+            raise ValueError(f"{modality}: invalid distillation uncertainty interval")
+        regularization_c = float(config.get("distillation_regularization_c", 0.1))
+        if not math.isfinite(regularization_c) or regularization_c <= 0.0:
+            raise ValueError(f"{modality}: distillation_regularization_c must be positive")
+        retrain_policy = str(
+            config.get("distillation_retrain_policy", "every_llm_label")
+        ).strip()
+        if retrain_policy not in {"fallback_only", "every_llm_label"}:
+            raise ValueError(f"{modality}: invalid distillation_retrain_policy={retrain_policy!r}")
+        feature_mode = str(config.get("distillation_feature_mode", "paper_3")).strip()
+        if feature_mode not in {"paper_3", "interaction_6"}:
+            raise ValueError(f"{modality}: invalid distillation_feature_mode={feature_mode!r}")
     compose_for(config)
 
 
@@ -108,9 +166,19 @@ def run_command(command: list[str], env: dict, log_path: Path, cwd: Path = HERE)
         raise RuntimeError(f"Command failed ({completed.returncode}); see {log_path}")
 
 
-def copy_run_outputs(run_dir: Path, config_source: Path, log_path: Path) -> None:
+def copy_run_outputs(
+    run_dir: Path,
+    config_source: Path,
+    log_path: Path,
+    config_payload: dict | None = None,
+) -> None:
     run_dir.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(config_source, run_dir / "config.json")
+    if config_payload is None:
+        shutil.copy2(config_source, run_dir / "config.json")
+    else:
+        (run_dir / "config.json").write_text(
+            json.dumps(config_payload, indent=2) + "\n", encoding="utf-8"
+        )
     shutil.copy2(log_path, run_dir / "execution.log")
     if not PERFORMANCE_DIR.exists():
         raise RuntimeError("performance directory was not produced")
@@ -140,6 +208,120 @@ def expected_logical_calls(config: dict) -> int | None:
     if "single" in policy:
         return decision_rounds
     return None
+
+
+def validate_distillation_run(
+    run_dir: Path, run_id: str, config: dict, agent_rows: list[dict]
+) -> dict:
+    decisions_path = run_dir / "FLwithAP_distillation_decisions.csv"
+    if not decisions_path.exists():
+        raise RuntimeError(f"{run_id}: missing FLwithAP_distillation_decisions.csv")
+    with decisions_path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        missing = REQUIRED_DISTILLATION_FIELDS - set(reader.fieldnames or [])
+        if missing:
+            raise RuntimeError(f"{run_id}: missing distillation fields: {sorted(missing)}")
+        rows = list(reader)
+
+    adaptive_decisions = int(config["rounds"]) - 1
+    if len(rows) != adaptive_decisions:
+        raise RuntimeError(
+            f"{run_id}: expected {adaptive_decisions} distillation rows, found {len(rows)}"
+        )
+    row_rounds = [int(number(row["round"], "round", run_id)) for row in rows]
+    expected_rounds = list(range(1, adaptive_decisions + 1))
+    if row_rounds != expected_rounds:
+        raise RuntimeError(
+            f"{run_id}: expected ordered distillation rounds {expected_rounds}, found {row_rounds}"
+        )
+
+    teacher_rounds = min(
+        int(config.get("distillation_teacher_rounds", 3)), adaptive_decisions
+    )
+    previous_after = 0
+    valid_sources = {"SURROGATE", "LLM_FALLBACK"}
+    valid_reasons = {
+        "teacher_phase", "missing_state_feature", "model_not_ready",
+        "uncertain_prediction", "NONE",
+    }
+    for row in rows:
+        round_id = int(float(row["round"]))
+        source = row["decision_source"]
+        reason = row["fallback_reason"]
+        if source not in valid_sources or reason not in valid_reasons:
+            raise RuntimeError(f"{run_id}: invalid distillation source/reason in round {round_id}")
+        before = int(number(row["training_examples_before"], "training_examples_before", run_id))
+        after = int(number(row["training_examples_after"], "training_examples_after", run_id))
+        if before != previous_after:
+            raise RuntimeError(f"{run_id}: discontinuous training example count in round {round_id}")
+        state_valid = truthy(row["state_valid"])
+        teacher_phase = truthy(row["teacher_phase"])
+        if teacher_phase != (round_id <= teacher_rounds):
+            raise RuntimeError(f"{run_id}: incorrect teacher phase marker in round {round_id}")
+        if teacher_phase and (source != "LLM_FALLBACK" or reason != "teacher_phase"):
+            raise RuntimeError(f"{run_id}: teacher round {round_id} must use the LLM fallback")
+        if source == "SURROGATE":
+            if reason != "NONE" or not state_valid or after != before:
+                raise RuntimeError(f"{run_id}: invalid surrogate update in round {round_id}")
+        elif state_valid:
+            if after != before + 1:
+                raise RuntimeError(f"{run_id}: valid LLM fallback must add one label in round {round_id}")
+        elif after != before:
+            raise RuntimeError(f"{run_id}: invalid state must not add a label in round {round_id}")
+        previous_after = after
+
+    agent_rounds = {
+        int(number(row["FL Round"], "FL Round", run_id))
+        for row in agent_rows
+        if row.get("FL Round") not in (None, "")
+    }
+    surrogate_rounds = {
+        int(row["round"]) for row in rows if row["decision_source"] == "SURROGATE"
+    }
+    fallback_rounds = {
+        int(row["round"]) for row in rows if row["decision_source"] == "LLM_FALLBACK"
+    }
+    unexpected_calls = surrogate_rounds & agent_rounds
+    missing_calls = fallback_rounds - agent_rounds
+    if unexpected_calls:
+        raise RuntimeError(f"{run_id}: surrogate rounds created LLM calls: {sorted(unexpected_calls)}")
+    if missing_calls:
+        raise RuntimeError(f"{run_id}: LLM fallback rounds lack telemetry: {sorted(missing_calls)}")
+
+    def count_reason(reason: str) -> int:
+        return sum(row["fallback_reason"] == reason for row in rows)
+
+    def mean_optional(field: str) -> float:
+        values = [number(row[field], field, run_id) for row in rows if row.get(field) not in (None, "")]
+        return statistics.mean(values) if values else 0.0
+
+    surrogate_decisions = len(surrogate_rounds)
+    return {
+        "adaptive_decisions": adaptive_decisions,
+        "surrogate_decisions": surrogate_decisions,
+        "llm_fallbacks": len(fallback_rounds),
+        "teacher_phase_fallbacks": count_reason("teacher_phase"),
+        "model_not_ready_fallbacks": count_reason("model_not_ready"),
+        "uncertain_prediction_fallbacks": count_reason("uncertain_prediction"),
+        "missing_state_fallbacks": count_reason("missing_state_feature"),
+        "surrogate_decision_rate": surrogate_decisions / adaptive_decisions,
+        "final_training_examples": previous_after,
+        "mean_cs_confidence": mean_optional("confidence_cs"),
+        "mean_mc_confidence": mean_optional("confidence_mc"),
+        "mean_hdh_confidence": mean_optional("confidence_hdh"),
+        "total_surrogate_reasoning_time_s": sum(
+            number(row["surrogate_reasoning_time_seconds"], "surrogate_reasoning_time_seconds", run_id)
+            for row in rows
+        ),
+        "total_fallback_llm_time_s": sum(
+            number(row["fallback_llm_time_seconds"], "fallback_llm_time_seconds", run_id)
+            for row in rows
+        ),
+        "total_distillation_decision_time_s": sum(
+            number(row["total_decision_time_seconds"], "total_decision_time_seconds", run_id)
+            for row in rows
+        ),
+    }
 
 
 def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -> dict:
@@ -216,6 +398,9 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
         prompt_tokens * float(settings.get("input_cost_per_million_usd", 0))
         + completion_tokens * float(settings.get("output_cost_per_million_usd", 0))
     ) / 1_000_000
+    distillation_summary = {}
+    if str(config.get("adaptation", "")).strip().lower() == "distillation":
+        distillation_summary = validate_distillation_run(run_dir, run_id, config, rows)
     return {
         "logical_agent_calls": len(calls),
         "agent_attempts": len(rows),
@@ -231,6 +416,7 @@ def validate_run(run_dir: Path, experiment_id: str, run_id: str, config: dict) -
         "truncated_attempts": sum(str(row["Finish Reason"]).lower() == "length" for row in rows),
         "total_fl_time_s": sum(round_totals.values()),
         "total_agent_time_s": sum(round_agent_times.values()),
+        **distillation_summary,
         **fl_summary,
     }
 
@@ -297,9 +483,17 @@ def main() -> int:
     if experiment_exists and not args.resume:
         raise FileExistsError(f"Refusing to overwrite existing experiment: {experiment_root}")
     configs = {m: args.config_dir / f"{m}.json" for m in args.modalities}
+    effective_configs = {}
     for modality, path in configs.items():
         config = load_json(path)
+        if args.distillation_fallback is not None:
+            if str(config.get("adaptation", "")).strip().lower() != "distillation":
+                raise ValueError(
+                    "--distillation-fallback can only be used with adaptation=distillation"
+                )
+            config["distillation_fallback"] = args.distillation_fallback
         validate_config(config, modality)
+        effective_configs[modality] = config
         print(f"validated {modality}: {path}")
     if args.dry_run:
         return 0
@@ -322,6 +516,7 @@ def main() -> int:
             "started_at": datetime.now(timezone.utc).isoformat(),
             "runs_per_modality": args.runs,
             "modalities": list(args.modalities),
+            "distillation_fallback": args.distillation_fallback,
             "code": git_provenance(HERE.parent),
             "llm": {
                 "model": load_json(configs[args.modalities[0]]).get("LLM"),
@@ -333,7 +528,7 @@ def main() -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     try:
         for modality, config_source in configs.items():
-            config = load_json(config_source)
+            config = effective_configs[modality]
             compose = compose_for(config)
             modality_dir = experiment_root / modality
             modality_dir.mkdir(exist_ok=args.resume)
@@ -380,7 +575,7 @@ def main() -> int:
                     run_command(command, env, log_path)
                 finally:
                     run_command(["docker", "compose", "-f", str(compose), "down"], env, log_path)
-                copy_run_outputs(run_dir, config_source, log_path)
+                copy_run_outputs(run_dir, config_source, log_path, config)
                 log_path.unlink()
                 summaries.append({"run_id": run_id, **validate_run(run_dir, args.experiment_id, run_id, config)})
             write_average(modality_dir, summaries)

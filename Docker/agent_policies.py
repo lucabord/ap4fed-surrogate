@@ -7,6 +7,8 @@ from typing import Any, Dict, Optional
 
 from adaptation_settings import AGENT_METRICS_CSV_FILE
 from agent_policy_debate import DebateAgentPolicyMixin
+# THESIS CHANGE: expose the thesis-only D1 policy through the shared manager.
+from agent_policy_distillation import DistillationAgentPolicyMixin
 from agent_policy_role import RoleAgentPolicyMixin
 from agent_policy_single import SingleAgentPolicyMixin
 from agent_policy_voting import VotingAgentPolicyMixin
@@ -17,6 +19,7 @@ class AgentPolicyMixin(
     VotingAgentPolicyMixin,
     RoleAgentPolicyMixin,
     DebateAgentPolicyMixin,
+    DistillationAgentPolicyMixin,
 ):
     # THESIS CHANGE: all methods below belong to the telemetry extension and
     # are shared by single, voting, role-based, and debate-based policies.

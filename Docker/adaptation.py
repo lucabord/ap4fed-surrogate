@@ -53,12 +53,35 @@ class AdaptationManager(AgentPolicyMixin):
         self.default_config = default_config
         self.policy = str(default_config.get("adaptation", "None")).strip()
         self.total_rounds = int(default_config.get("rounds", 1))
+        # THESIS CHANGE: C1/D1 deltas need consecutive run-local aggregates.
+        self._last_round_agg = {}
+        self._previous_round_agg = {}
         self.enabled = enabled and (self.policy.lower() != "none")
         self.sa_model = default_config.get("LLM") or "llama3.2:1b"
         self.sa_ollama_urls = [
             default_config.get("ollama_base_url") or "http://host.docker.internal:11434",
             "http://localhost:11434",
         ]
+        # THESIS CHANGE: initialize D1 state and models once per FL run.
+        if "distillation" in self.policy.lower():
+            from surrogate_caching import CachingNearestNeighbor
+            from surrogate_distillation import ProgressiveLogisticDistiller
+
+            teacher_rounds = int(default_config.get("distillation_teacher_rounds", 3))
+            if not 1 <= teacher_rounds < self.total_rounds:
+                raise ValueError("distillation_teacher_rounds must satisfy 1 <= K < rounds")
+            self._distillation_state_builder = CachingNearestNeighbor(
+                cold_start_rounds=1,
+                confidence_threshold=0.0,
+            )
+            self._distillation_surrogate = ProgressiveLogisticDistiller(
+                teacher_rounds=teacher_rounds,
+                uncertainty_low=float(default_config.get("distillation_uncertainty_low", 0.35)),
+                uncertainty_high=float(default_config.get("distillation_uncertainty_high", 0.65)),
+                regularization_c=float(default_config.get("distillation_regularization_c", 0.1)),
+                retrain_policy=str(default_config.get("distillation_retrain_policy", "every_llm_label")),
+                feature_mode=str(default_config.get("distillation_feature_mode", "paper_3")),
+            )
         if self.enabled:
             adaptation_config = json.load(open(adaptation_config_file, "r"))
             self.patterns = get_patterns(adaptation_config)
@@ -260,6 +283,9 @@ class AdaptationManager(AgentPolicyMixin):
             return self._decide_single_agent(base_config, current_round)
         if "random" in pol:
             return self._decide_random(base_config, current_round)
+        # THESIS CHANGE: route D1 before its configured LLM fallback policies.
+        if "distillation" in pol:
+            return self._decide_distillation(base_config, current_round)
         if "voting" in pol:
             return self._decide_voting(base_config, current_round)
         if "role" in pol:
@@ -351,13 +377,20 @@ class AdaptationManager(AgentPolicyMixin):
             current_round = 1
         self._last_round_info = current_round
         try:
+            import pandas as pd
+
             _, last_csv = _sa_latest_round_csv()
-            if last_csv:
-                import pandas as pd
-                self._last_round_agg = _sa_aggregate_round(pd.read_csv(last_csv))
-            else:
-                self._last_round_agg = {}
+            # THESIS CHANGE: D1 reads the current live round before it is
+            # archived, while retaining the previous aggregate for deltas.
+            if "distillation" in (self.policy or "").lower():
+                live_csv = os.path.join(PERFORMANCE_DIR, "FLwithAP_performance_metrics.csv")
+                if os.path.exists(live_csv):
+                    last_csv = live_csv
+            new_current_agg = _sa_aggregate_round(pd.read_csv(last_csv)) if last_csv else {}
+            self._previous_round_agg = copy.deepcopy(self._last_round_agg or {})
+            self._last_round_agg = new_current_agg
         except Exception:
+            self._previous_round_agg = copy.deepcopy(self._last_round_agg or {})
             self._last_round_agg = {}
         is_last_round = current_round >= self.total_rounds
         if is_last_round:
@@ -370,7 +403,9 @@ class AdaptationManager(AgentPolicyMixin):
         next_config, decision_logs = self._decide_next_config(base_config, current_round)
         t_agents_finish = time.perf_counter()
         t_agent =  t_agents_finish - t_agents_start
-        self.adaptation_time = t_agent
+        # THESIS CHANGE: D1 records its internally separated timing total.
+        if "distillation" not in (self.policy or "").lower():
+            self.adaptation_time = t_agent
         
         for line in decision_logs:
             log(INFO, line)

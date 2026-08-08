@@ -1,0 +1,80 @@
+"""THESIS-ONLY FILE: tests for the progressive per-pattern logistic distiller."""
+
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from surrogate_caching import CachingNearestNeighbor
+from surrogate_distillation import ProgressiveLogisticDistiller
+
+
+def _state(offset=0.0):
+    return [float(index) + offset for index in range(len(CachingNearestNeighbor.FEATURE_NAMES))]
+
+
+def _decision(state):
+    return {
+        "client_selector": state,
+        "message_compressor": state,
+        "heterogeneous_data_handler": state,
+        **({"selection_value": 3} if state == "ON" else {}),
+    }
+
+
+def test_models_are_not_ready_with_only_one_observed_class():
+    distiller = ProgressiveLogisticDistiller()
+    distiller.add_llm_example(
+        _state(), _decision("OFF"), 1, 2, teacher_phase=True
+    )
+
+    assert distiller.readiness() == {
+        "client_selector": False,
+        "message_compressor": False,
+        "heterogeneous_data_handler": False,
+    }
+
+
+def test_models_become_ready_after_both_classes_are_observed():
+    distiller = ProgressiveLogisticDistiller()
+    distiller.add_llm_example(
+        _state(), _decision("OFF"), 1, 2, teacher_phase=True
+    )
+    distiller.add_llm_example(
+        _state(1.0), _decision("ON"), 2, 2, teacher_phase=True
+    )
+
+    assert all(distiller.readiness().values())
+    prediction = distiller.predict(_state(0.5), 2)
+    assert set(prediction["probabilities"]) == set(distiller.models)
+
+
+def test_fallback_only_defers_training_until_end_of_teacher_phase():
+    distiller = ProgressiveLogisticDistiller(retrain_policy="fallback_only")
+    distiller.add_llm_example(
+        _state(), _decision("OFF"), 1, 2, teacher_phase=True
+    )
+    distiller.add_llm_example(
+        _state(1.0), _decision("ON"), 2, 2, teacher_phase=True
+    )
+    assert not any(distiller.readiness().values())
+
+    distiller.add_llm_example(
+        _state(2.0), _decision("OFF"), 3, 2,
+        teacher_phase=True, end_teacher_phase=True,
+    )
+    assert all(distiller.readiness().values())
+
+
+def test_feature_modes_expose_only_the_configured_subsets():
+    paper = ProgressiveLogisticDistiller(feature_mode="paper_3")
+    interaction = ProgressiveLogisticDistiller(feature_mode="interaction_6")
+
+    assert all(len(paper.selected_features(pattern)) == 3 for pattern in paper.models)
+    assert all(len(interaction.selected_features(pattern)) == 6 for pattern in interaction.models)
+    assert interaction.selected_features("client_selector")[-3:] == [
+        "cs_active", "mc_active", "hdh_active",
+    ]

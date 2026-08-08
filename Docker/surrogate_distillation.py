@@ -1,0 +1,233 @@
+"""THESIS-ONLY FILE: run-local distillation of coordinated LLM decisions."""
+
+from __future__ import annotations
+
+import copy
+import math
+from dataclasses import dataclass
+from typing import Dict, List, Optional
+
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+from surrogate_caching import CachingNearestNeighbor
+
+
+PATTERNS = (
+    "client_selector",
+    "message_compressor",
+    "heterogeneous_data_handler",
+)
+
+PATTERN_FEATURES_PAPER_3 = {
+    "client_selector": [
+        "training_time_delta",
+        "round_progress",
+        "number_of_lowspec_clients",
+    ],
+    "message_compressor": [
+        "comm_time_delta",
+        "mean_total_time_excl_agent",
+        "mean_comm_time",
+    ],
+    "heterogeneous_data_handler": [
+        "mean_jsd",
+        "f1_delta",
+        "jsd_delta",
+    ],
+}
+
+PATTERN_FEATURES_INTERACTION_6 = {
+    pattern: features + ["cs_active", "mc_active", "hdh_active"]
+    for pattern, features in PATTERN_FEATURES_PAPER_3.items()
+}
+
+FEATURE_MODES = {
+    "paper_3": PATTERN_FEATURES_PAPER_3,
+    "interaction_6": PATTERN_FEATURES_INTERACTION_6,
+}
+
+
+@dataclass(frozen=True)
+class DistillationExample:
+    state: Dict[str, float]
+    labels: Dict[str, int]
+    round_number: int
+    selection_value: Optional[int] = None
+
+
+class ProgressiveLogisticDistiller:
+    """Train one strongly regularized logistic classifier per AP pattern."""
+
+    def __init__(
+        self,
+        teacher_rounds: int = 3,
+        uncertainty_low: float = 0.35,
+        uncertainty_high: float = 0.65,
+        regularization_c: float = 0.1,
+        retrain_policy: str = "every_llm_label",
+        feature_mode: str = "paper_3",
+    ):
+        if int(teacher_rounds) < 1:
+            raise ValueError("teacher_rounds must be at least 1")
+        if not 0.0 <= float(uncertainty_low) < float(uncertainty_high) <= 1.0:
+            raise ValueError("uncertainty bounds must satisfy 0 <= low < high <= 1")
+        if not math.isfinite(float(regularization_c)) or float(regularization_c) <= 0.0:
+            raise ValueError("regularization_c must be positive")
+        if retrain_policy not in {"fallback_only", "every_llm_label"}:
+            raise ValueError("invalid retrain_policy")
+        if feature_mode not in FEATURE_MODES:
+            raise ValueError("invalid feature_mode")
+
+        self.teacher_rounds = int(teacher_rounds)
+        self.uncertainty_low = float(uncertainty_low)
+        self.uncertainty_high = float(uncertainty_high)
+        self.regularization_c = float(regularization_c)
+        self.retrain_policy = retrain_policy
+        self.feature_mode = feature_mode
+        self.pattern_features = copy.deepcopy(FEATURE_MODES[feature_mode])
+        self.examples: List[DistillationExample] = []
+        self.models: Dict[str, Optional[Pipeline]] = {pattern: None for pattern in PATTERNS}
+        self.last_retrained_example_count = 0
+
+    @property
+    def training_example_count(self) -> int:
+        return len(self.examples)
+
+    def selected_features(self, pattern: str) -> List[str]:
+        return list(self.pattern_features[pattern])
+
+    def _state_context(
+        self, state_vector: List[float], number_of_lowspec_clients: int
+    ) -> Dict[str, float]:
+        values = np.asarray(state_vector, dtype=float)
+        expected = len(CachingNearestNeighbor.FEATURE_NAMES)
+        if values.shape != (expected,):
+            raise ValueError(f"state vector must contain exactly {expected} features")
+        if not np.all(np.isfinite(values)):
+            raise ValueError("state vector contains a non-finite value")
+        try:
+            low_spec = float(number_of_lowspec_clients)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("number_of_lowspec_clients must be finite") from exc
+        if not math.isfinite(low_spec) or low_spec < 0 or not low_spec.is_integer():
+            raise ValueError("number_of_lowspec_clients must be a non-negative integer")
+        context = dict(zip(CachingNearestNeighbor.FEATURE_NAMES, values.tolist()))
+        context["number_of_lowspec_clients"] = low_spec
+        return context
+
+    @staticmethod
+    def _binary_labels(final_llm_decision: Dict) -> Dict[str, int]:
+        labels = {}
+        for pattern in PATTERNS:
+            value = str(final_llm_decision.get(pattern, "")).strip().upper()
+            if value not in {"ON", "OFF"}:
+                raise ValueError(f"invalid LLM label for {pattern}: {value!r}")
+            labels[pattern] = 1 if value == "ON" else 0
+        return labels
+
+    def add_llm_example(
+        self,
+        state_vector: List[float],
+        final_llm_decision: Dict,
+        round_number: int,
+        number_of_lowspec_clients: int,
+        *,
+        teacher_phase: bool,
+        end_teacher_phase: bool = False,
+    ) -> None:
+        """Store one authoritative LLM label and retrain according to policy."""
+        context = self._state_context(state_vector, number_of_lowspec_clients)
+        labels = self._binary_labels(final_llm_decision)
+        selection_value = None
+        if labels["client_selector"] == 1:
+            try:
+                selection_value = int(final_llm_decision.get("selection_value"))
+            except (TypeError, ValueError):
+                selection_value = None
+        self.examples.append(
+            DistillationExample(
+                state=context,
+                labels=labels,
+                round_number=int(round_number),
+                selection_value=selection_value,
+            )
+        )
+        should_retrain = self.retrain_policy == "every_llm_label"
+        if self.retrain_policy == "fallback_only":
+            should_retrain = not teacher_phase or end_teacher_phase
+        if should_retrain:
+            self.retrain()
+
+    def retrain(self) -> None:
+        for pattern in PATTERNS:
+            labels = [example.labels[pattern] for example in self.examples]
+            if len(set(labels)) < 2:
+                self.models[pattern] = None
+                continue
+            features = self.pattern_features[pattern]
+            matrix = [[example.state[name] for name in features] for example in self.examples]
+            model = Pipeline([
+                ("scaler", StandardScaler()),
+                ("classifier", LogisticRegression(
+                    penalty="l2",
+                    C=self.regularization_c,
+                    solver="liblinear",
+                    class_weight="balanced",
+                    max_iter=1000,
+                    random_state=0,
+                )),
+            ])
+            model.fit(matrix, labels)
+            self.models[pattern] = model
+        self.last_retrained_example_count = len(self.examples)
+
+    def readiness(self) -> Dict[str, bool]:
+        return {pattern: self.models[pattern] is not None for pattern in PATTERNS}
+
+    def predict(
+        self, state_vector: List[float], number_of_lowspec_clients: int
+    ) -> Dict:
+        context = self._state_context(state_vector, number_of_lowspec_clients)
+        ready = self.readiness()
+        decisions = {}
+        probabilities = {}
+        confidences = {}
+        uncertain_patterns = []
+        not_ready_patterns = []
+
+        for pattern in PATTERNS:
+            model = self.models[pattern]
+            if model is None:
+                not_ready_patterns.append(pattern)
+                probabilities[pattern] = None
+                confidences[pattern] = None
+                continue
+            features = self.pattern_features[pattern]
+            row = [[context[name] for name in features]]
+            classes = list(model.named_steps["classifier"].classes_)
+            on_index = classes.index(1)
+            probability_on = float(model.predict_proba(row)[0][on_index])
+            probabilities[pattern] = probability_on
+            confidences[pattern] = max(probability_on, 1.0 - probability_on)
+            decisions[pattern] = "ON" if probability_on >= 0.5 else "OFF"
+            if self.uncertainty_low <= probability_on <= self.uncertainty_high:
+                uncertain_patterns.append(pattern)
+
+        return {
+            "decision": decisions,
+            "probabilities": probabilities,
+            "confidences": confidences,
+            "ready": ready,
+            "models_ready": all(ready.values()),
+            "not_ready_patterns": not_ready_patterns,
+            "uncertain_patterns": uncertain_patterns,
+        }
+
+    def latest_selection_value(self) -> Optional[int]:
+        for example in reversed(self.examples):
+            if example.labels["client_selector"] == 1 and example.selection_value is not None:
+                return example.selection_value
+        return None

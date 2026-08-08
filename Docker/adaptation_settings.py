@@ -22,3 +22,8 @@ AGENT_METRICS_CSV_FILE = os.environ.get(
     "AP4FED_AGENT_METRICS_CSV_FILE",
     os.path.join(PERFORMANCE_DIR, "FLwithAP_agent_metrics.csv"),
 )
+# THESIS CHANGE: persist one auditable row for every D1 adaptive decision.
+DISTILLATION_DECISIONS_CSV_FILE = os.environ.get(
+    "DISTILLATION_DECISIONS_CSV_FILE",
+    os.path.join(PERFORMANCE_DIR, "FLwithAP_distillation_decisions.csv"),
+)

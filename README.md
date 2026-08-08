@@ -43,7 +43,10 @@ Docker/
 ├── configuration/config.json          # config usata dalla run manuale
 ├── experiment_configs/testo.json      # template pipeline testo
 ├── experiment_configs/immagine.json   # template pipeline immagine
+├── experiment_configs/distillation/   # template D1 testo e immagine
 ├── experiment_pipeline.py             # esegue, valida e archivia le campagne
+├── surrogate_distillation.py           # regressioni logistiche run-local
+├── agent_policy_distillation.py        # teacher phase e handoff D1
 ├── hf_client.py                       # client LLM remoto
 ├── docker-compose.dynamic.voting-based.yml
 ├── docker-compose.dynamic.role-based.yml
@@ -127,6 +130,96 @@ pipeline. La pipeline ufficiale oggi accetta solo `rounds: 10`; se lo cambi,
 `experiment_pipeline.py` rifiuta la config. Per run manuali puoi cambiare
 `Docker/configuration/config.json` e usare anche `NUM_ROUNDS`, ma gli esperimenti
 ufficiali devono restare a 10 round.
+
+## D1: progressive distillation
+
+Per abilitare D1 usa `adaptation: distillation`. Nei round `1..K` la strategia
+LLM configurata e sempre il teacher; dal round `K+1` tre regressioni logistiche
+indipendenti predicono CS, MC e HDH. Se un modello non ha ancora osservato sia
+ON sia OFF, una probabilita cade nell'intervallo di incertezza, oppure manca una
+feature di stato, l'intera decisione torna all'LLM.
+
+```json
+{
+  "adaptation": "distillation",
+  "distillation_fallback": "voting",
+  "distillation_teacher_rounds": 3,
+  "distillation_uncertainty_low": 0.35,
+  "distillation_uncertainty_high": 0.65,
+  "distillation_regularization_c": 0.1,
+  "distillation_retrain_policy": "every_llm_label",
+  "distillation_feature_mode": "paper_3"
+}
+```
+
+`distillation_fallback` accetta `voting`, `role` o `debate`.
+
+Il fallback D1 può essere scelto anche da riga di comando, senza modificare i
+JSON. L'opzione vale per entrambe le modalità richieste e seleziona il Compose
+corrispondente:
+
+```bash
+python3 Docker/experiment_pipeline.py EXP_D1_DISTILLATION_DEBATE \
+  --results-repo /path/to/ap4fed-results \
+  --config-dir Docker/experiment_configs/distillation \
+  --runs 10 \
+  --modalities testo immagine \
+  --distillation-fallback debate
+```
+
+Sono disponibili `voting`, `role` e `debate`. Se l'opzione è omessa, viene
+usato il valore presente nei JSON, attualmente `voting`.
+`distillation_retrain_policy` accetta `every_llm_label` o `fallback_only`.
+`distillation_feature_mode` usa di default le tre feature per pattern
+`paper_3`; `interaction_6` aggiunge lo stato corrente dei tre pattern ed e
+previsto come ablation. Il valore predefinito di `K` e 3; la campagna puo essere
+ripetuta con `K=2` e `K=4` come sweep separato.
+
+C1 caching riusa la decisione LLM del vicino di stato piu simile. D1 apprende
+invece, durante la singola run, tre boundary ON/OFF regolarizzate. D1 non legge
+label da run precedenti e aggiunge al training set solo decisioni finali prodotte
+da un fallback LLM con stato valido; una predizione surrogate non viene mai
+usata come label.
+
+Dry run D1:
+
+```bash
+export HF_TOKEN="<token-hugging-face>"
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_D1_DISTILLATION_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/distillation \
+  --runs 10 \
+  --modalities testo immagine \
+  --dry-run
+```
+
+Campagna completa:
+
+```bash
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_D1_DISTILLATION_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/distillation \
+  --runs 10 \
+  --modalities testo immagine
+```
+
+Ripresa della stessa campagna:
+
+```bash
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/experiment_pipeline.py EXP_D1_DISTILLATION_VOTING \
+  --results-repo ~/TESI/thesis-experiments \
+  --config-dir Docker/experiment_configs/distillation \
+  --runs 10 \
+  --modalities testo immagine \
+  --resume
+```
+
+Ogni run D1 produce anche `FLwithAP_distillation_decisions.csv`, con sorgente
+della decisione, motivazione del fallback, stato dei modelli, probabilita,
+confidenze, feature selezionate, dimensione del training set e tempi separati.
 
 ## Dry run
 

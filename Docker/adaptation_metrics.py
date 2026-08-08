@@ -1,4 +1,5 @@
 import glob
+import math
 import os
 import re
 
@@ -13,6 +14,8 @@ def _sa_latest_round_csv():
     return rnum(lastf), lastf
 
 def _sa_aggregate_round(df):
+    # THESIS CHANGE: expose finite, agent-exclusive aggregates required by
+    # the run-local C1/D1 state vector.
     def _find(colnames):
         for c in df.columns:
             lc = str(c).strip().lower()
@@ -30,6 +33,7 @@ def _sa_aggregate_round(df):
     col_tr    = _find([lambda s: ("training" in s and "time" in s), "training (s)", "training time (s)", "training time"])
     col_cm    = _find([lambda s: ("comm" in s and "time" in s) or ("communication" in s)])
     col_tt    = _find([lambda s: ("total time of fl round" in s) or ("total" in s and "round" in s)])
+    col_agent = _find([lambda s: s == "agent time (s)" or ("agent" in s and "time" in s)])
     col_f1    = _find([lambda s: "val f1" in s or s == "f1"])
     col_jsd   = _find([lambda s: "jsd" == str(s).strip().lower()])
 
@@ -51,7 +55,9 @@ def _sa_aggregate_round(df):
         out = []
         for v in dfx[col].tolist():
             try:
-                out.append(float(v))
+                number = float(v)
+                if math.isfinite(number):
+                    out.append(number)
             except Exception:
                 pass
         return out
@@ -65,14 +71,17 @@ def _sa_aggregate_round(df):
         vals = []
         for v in dfx[col].tolist():
             try:
-                vals.append(float(v))
+                number = float(v)
+                if math.isfinite(number):
+                    vals.append(number)
             except Exception:
                 pass
         return vals[-1] if vals else None
 
     f1_last = _last_non_nan(dfl, col_f1)
     tt_last = _last_non_nan(dfl, col_tt)
-    jsd_last = _last_non_nan(dfl, col_jsd)
+    agent_time_last = _last_non_nan(dfl, col_agent)
+    jsd_seq = _series(per_client, col_jsd)
 
     def _agg(seq):
         if not seq:
@@ -86,14 +95,19 @@ def _sa_aggregate_round(df):
 
     tr_agg = _agg(tr_seq)
     cm_agg = _agg(cm_seq)
+    jsd_agg = _agg(jsd_seq)
+    total_time_excl_agent = None
+    if tt_last is not None:
+        total_time_excl_agent = max(0.0, tt_last - (agent_time_last or 0.0))
 
     return {
         "round": int(dfl[col_round].iloc[0]) if col_round and len(dfl) else None,
         "mean_f1": f1_last,
         "mean_total_time": tt_last,
+        "mean_total_time_excl_agent": total_time_excl_agent,
         "mean_training_time": tr_agg["mean"],
         "mean_comm_time": cm_agg["mean"],
-        "mean_jsd": jsd_last,
+        "mean_jsd": jsd_agg["mean"],
         "training_time_stats": tr_agg,
         "comm_time_stats": cm_agg
     }
