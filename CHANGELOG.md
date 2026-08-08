@@ -82,6 +82,11 @@ Il fallback D1 può essere scelto per campagna con
 `--distillation-fallback voting|role|debate`; il runner usa il relativo file
 Compose e salva la configurazione effettiva dentro ogni run.
 
+La readiness D1 è stata resa per-pattern: le classi uniche sono decisioni
+`fixed`, mentre i pattern con etichette `ON` e `OFF` sono addestrati con
+Logistic Regression. La telemetria distingue `fixed_patterns` e
+`learned_patterns`.
+
 ### `Docker/tests/test_agent_metrics.py`
 
 Test di regressione per metadata HF, comportamento one-shot e telemetria.

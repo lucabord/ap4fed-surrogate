@@ -154,6 +154,13 @@ feature di stato, l'intera decisione torna all'LLM.
 
 `distillation_fallback` accetta `voting`, `role` o `debate`.
 
+La readiness D1 è per-pattern: se un pattern ha prodotto una sola classe
+nelle etichette LLM, viene trattato come decisione fissa conservativa e
+registrato in `fixed_patterns`; i pattern con entrambe le classi usano la
+Logistic Regression e vengono registrati in `learned_patterns`. Il surrogate
+viene attivato solo quando tutti i pattern hanno una decisione operativa e
+almeno un pattern è realmente appreso dal modello logistico.
+
 Il fallback D1 può essere scelto anche da riga di comando, senza modificare i
 JSON. L'opzione vale per entrambe le modalità richieste e seleziona il Compose
 corrispondente:

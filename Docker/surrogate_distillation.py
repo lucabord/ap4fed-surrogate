@@ -90,6 +90,9 @@ class ProgressiveLogisticDistiller:
         self.pattern_features = copy.deepcopy(FEATURE_MODES[feature_mode])
         self.examples: List[DistillationExample] = []
         self.models: Dict[str, Optional[Pipeline]] = {pattern: None for pattern in PATTERNS}
+        # A one-class label is usable as a conservative fixed decision, but is
+        # not counted as a learned logistic model.
+        self.fixed_labels: Dict[str, Optional[int]] = {pattern: None for pattern in PATTERNS}
         self.last_retrained_example_count = 0
 
     @property
@@ -166,7 +169,9 @@ class ProgressiveLogisticDistiller:
             labels = [example.labels[pattern] for example in self.examples]
             if len(set(labels)) < 2:
                 self.models[pattern] = None
+                self.fixed_labels[pattern] = labels[0] if labels else None
                 continue
+            self.fixed_labels[pattern] = None
             features = self.pattern_features[pattern]
             matrix = [[example.state[name] for name in features] for example in self.examples]
             model = Pipeline([
@@ -187,24 +192,46 @@ class ProgressiveLogisticDistiller:
     def readiness(self) -> Dict[str, bool]:
         return {pattern: self.models[pattern] is not None for pattern in PATTERNS}
 
+    def operational_readiness(self) -> Dict[str, bool]:
+        return {
+            pattern: self.models[pattern] is not None or self.fixed_labels[pattern] is not None
+            for pattern in PATTERNS
+        }
+
+    def fixed_patterns(self) -> List[str]:
+        return [pattern for pattern in PATTERNS if self.fixed_labels[pattern] is not None]
+
+    def learned_patterns(self) -> List[str]:
+        return [pattern for pattern in PATTERNS if self.models[pattern] is not None]
+
     def predict(
         self, state_vector: List[float], number_of_lowspec_clients: int
     ) -> Dict:
         context = self._state_context(state_vector, number_of_lowspec_clients)
-        ready = self.readiness()
+        ready = self.operational_readiness()
         decisions = {}
         probabilities = {}
         confidences = {}
         uncertain_patterns = []
         not_ready_patterns = []
+        fixed_patterns = []
+        learned_patterns = []
 
         for pattern in PATTERNS:
             model = self.models[pattern]
             if model is None:
-                not_ready_patterns.append(pattern)
-                probabilities[pattern] = None
-                confidences[pattern] = None
+                fixed_label = self.fixed_labels[pattern]
+                if fixed_label is None:
+                    not_ready_patterns.append(pattern)
+                    probabilities[pattern] = None
+                    confidences[pattern] = None
+                else:
+                    fixed_patterns.append(pattern)
+                    probabilities[pattern] = float(fixed_label)
+                    confidences[pattern] = 1.0
+                    decisions[pattern] = "ON" if fixed_label else "OFF"
                 continue
+            learned_patterns.append(pattern)
             features = self.pattern_features[pattern]
             row = [[context[name] for name in features]]
             classes = list(model.named_steps["classifier"].classes_)
@@ -224,6 +251,8 @@ class ProgressiveLogisticDistiller:
             "models_ready": all(ready.values()),
             "not_ready_patterns": not_ready_patterns,
             "uncertain_patterns": uncertain_patterns,
+            "fixed_patterns": fixed_patterns,
+            "learned_patterns": learned_patterns,
         }
 
     def latest_selection_value(self) -> Optional[int]:

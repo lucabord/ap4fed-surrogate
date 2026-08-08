@@ -9,7 +9,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from surrogate_caching import CachingNearestNeighbor
-from surrogate_distillation import ProgressiveLogisticDistiller
+from surrogate_distillation import PATTERNS, ProgressiveLogisticDistiller
 
 
 def _state(offset=0.0):
@@ -50,6 +50,54 @@ def test_models_become_ready_after_both_classes_are_observed():
     assert all(distiller.readiness().values())
     prediction = distiller.predict(_state(0.5), 2)
     assert set(prediction["probabilities"]) == set(distiller.models)
+
+
+def test_one_class_pattern_is_fixed_but_does_not_count_as_learned_model():
+    distiller = ProgressiveLogisticDistiller()
+    distiller.add_llm_example(
+        _state(),
+        {
+            "client_selector": "ON",
+            "message_compressor": "OFF",
+            "heterogeneous_data_handler": "OFF",
+            "selection_value": 3,
+        },
+        1,
+        2,
+        teacher_phase=True,
+    )
+
+    prediction = distiller.predict(_state(0.5), 2)
+
+    assert prediction["models_ready"] is True
+    assert prediction["fixed_patterns"] == list(PATTERNS)
+    assert prediction["learned_patterns"] == []
+    assert prediction["decision"]["client_selector"] == "ON"
+
+
+def test_fixed_pattern_can_coexist_with_learned_patterns():
+    distiller = ProgressiveLogisticDistiller()
+    for round_number, state in enumerate(("OFF", "ON"), start=1):
+        distiller.add_llm_example(
+            _state(float(round_number)),
+            {
+                "client_selector": "ON",
+                "message_compressor": state,
+                "heterogeneous_data_handler": state,
+                "selection_value": 3,
+            },
+            round_number,
+            2,
+            teacher_phase=True,
+        )
+
+    prediction = distiller.predict(_state(0.5), 2)
+
+    assert prediction["fixed_patterns"] == ["client_selector"]
+    assert set(prediction["learned_patterns"]) == {
+        "message_compressor", "heterogeneous_data_handler"
+    }
+    assert prediction["not_ready_patterns"] == []
 
 
 def test_fallback_only_defers_training_until_end_of_teacher_phase():

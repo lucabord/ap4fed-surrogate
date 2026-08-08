@@ -65,6 +65,8 @@ def _prediction(*, uncertain=False):
         "ready": {pattern: True for pattern in PATTERNS},
         "models_ready": True,
         "not_ready_patterns": [],
+        "fixed_patterns": [],
+        "learned_patterns": list(PATTERNS),
         "uncertain_patterns": ["message_compressor"] if uncertain else [],
     }
 

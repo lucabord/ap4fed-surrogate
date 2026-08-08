@@ -21,7 +21,8 @@ class DistillationAgentPolicyMixin:
         "round", "decision_source", "fallback_reason", "fallback_strategy",
         "teacher_phase", "state_valid", "missing_state_features",
         "training_examples_before", "training_examples_after", "models_ready",
-        "not_ready_patterns", "uncertain_patterns", "distillation_teacher_rounds",
+        "not_ready_patterns", "fixed_patterns", "learned_patterns", "uncertain_patterns",
+        "distillation_teacher_rounds",
         "uncertainty_low", "uncertainty_high", "regularization_c", "retrain_policy",
         "feature_mode", "decision_cs", "decision_mc", "decision_hdh",
         "decision_selection_value", "prob_cs_on", "prob_mc_on", "prob_hdh_on",
@@ -178,8 +179,11 @@ class DistillationAgentPolicyMixin:
             "decision": {},
             "probabilities": {pattern: None for pattern in PATTERNS},
             "confidences": {pattern: None for pattern in PATTERNS},
+            "ready": readiness_before,
             "models_ready": all(readiness_before.values()),
             "not_ready_patterns": [p for p, ready in readiness_before.items() if not ready],
+            "fixed_patterns": [],
+            "learned_patterns": [],
             "uncertain_patterns": [],
         }
 
@@ -191,6 +195,8 @@ class DistillationAgentPolicyMixin:
         else:
             prediction = surrogate.predict(state_vector, low_spec_clients)
             if prediction["not_ready_patterns"]:
+                fallback_reason = "model_not_ready"
+            elif not prediction["learned_patterns"]:
                 fallback_reason = "model_not_ready"
             elif prediction["uncertain_patterns"]:
                 fallback_reason = "uncertain_prediction"
@@ -232,6 +238,8 @@ class DistillationAgentPolicyMixin:
         probabilities = prediction["probabilities"]
         confidences = prediction["confidences"]
         not_ready = prediction["not_ready_patterns"]
+        fixed = prediction["fixed_patterns"]
+        learned = prediction["learned_patterns"]
         uncertain = prediction["uncertain_patterns"]
         logs.extend(fallback_logs)
         logs.extend([
@@ -241,13 +249,15 @@ class DistillationAgentPolicyMixin:
             f"[Training Examples] before={training_before} after={training_after}",
             "[Model Readiness] "
             + "; ".join(
-                f"{label}={'READY' if readiness_before[pattern] else 'NOT_READY'}"
+                f"{label}={'READY' if prediction['ready'][pattern] else 'NOT_READY'}"
                 for label, pattern in (
                     ("CS", "client_selector"),
                     ("MC", "message_compressor"),
                     ("HDH", "heterogeneous_data_handler"),
                 )
             ),
+            f"[Fixed Patterns] {','.join(fixed) if fixed else 'NONE'}",
+            f"[Learned Patterns] {','.join(learned) if learned else 'NONE'}",
             "[Probabilities] "
             f"CS_ON={self._format_probability(probabilities['client_selector'])}; "
             f"MC_ON={self._format_probability(probabilities['message_compressor'])}; "
@@ -287,6 +297,8 @@ class DistillationAgentPolicyMixin:
             "training_examples_after": training_after,
             "models_ready": "true" if prediction["models_ready"] else "false",
             "not_ready_patterns": ",".join(not_ready),
+            "fixed_patterns": ",".join(fixed),
+            "learned_patterns": ",".join(learned),
             "uncertain_patterns": ",".join(uncertain),
             "distillation_teacher_rounds": surrogate.teacher_rounds,
             "uncertainty_low": surrogate.uncertainty_low,
