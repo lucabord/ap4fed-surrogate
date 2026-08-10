@@ -134,10 +134,11 @@ ufficiali devono restare a 10 round.
 ## D1: progressive distillation
 
 Per abilitare D1 usa `adaptation: distillation`. Nei round `1..K` la strategia
-LLM configurata e sempre il teacher; dal round `K+1` tre regressioni logistiche
-indipendenti predicono CS, MC e HDH. Se un modello non ha ancora osservato sia
-ON sia OFF, una probabilita cade nell'intervallo di incertezza, oppure manca una
-feature di stato, l'intera decisione torna all'LLM.
+LLM configurata e sempre il teacher; dal round `K+1` i pattern che hanno
+osservato sia ON sia OFF usano regressioni logistiche indipendenti. Se un
+pattern non ha ancora una decisione operativa, una probabilita appresa cade
+nell'intervallo di incertezza, oppure manca una feature di stato, l'intera
+decisione torna all'LLM.
 
 ```json
 {
@@ -154,12 +155,14 @@ feature di stato, l'intera decisione torna all'LLM.
 
 `distillation_fallback` accetta `voting`, `role` o `debate`.
 
-La readiness D1 è per-pattern: se un pattern ha prodotto una sola classe
-nelle etichette LLM, viene trattato come decisione fissa conservativa e
+La readiness D1 è per-pattern: se un pattern ha prodotto una sola classe in
+almeno `K` etichette LLM valide, viene trattato come decisione fissa conservativa e
 registrato in `fixed_patterns`; i pattern con entrambe le classi usano la
 Logistic Regression e vengono registrati in `learned_patterns`. Il surrogate
 viene attivato solo quando tutti i pattern hanno una decisione operativa e
-almeno un pattern è realmente appreso dal modello logistico.
+almeno un pattern è realmente appreso dal modello logistico. Probabilita e
+confidence restano vuote per i pattern fissi, poiche non sono output di un
+classificatore.
 
 Il fallback D1 può essere scelto anche da riga di comando, senza modificare i
 JSON. L'opzione vale per entrambe le modalità richieste e seleziona il Compose

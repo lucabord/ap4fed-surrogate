@@ -48,12 +48,14 @@ def _base_config(cpus=(5, 5, 5, 3, 3)):
     }
 
 
-def _prediction(*, uncertain=False):
+def _prediction(*, uncertain=False, fixed_patterns=()):
     probabilities = {
         "client_selector": 0.9,
         "message_compressor": 0.1,
         "heterogeneous_data_handler": 0.8,
     }
+    for pattern in fixed_patterns:
+        probabilities[pattern] = None
     return {
         "decision": {
             "client_selector": "ON",
@@ -61,12 +63,16 @@ def _prediction(*, uncertain=False):
             "heterogeneous_data_handler": "ON",
         },
         "probabilities": probabilities,
-        "confidences": {pattern: max(value, 1 - value) for pattern, value in probabilities.items()},
+        "confidences": {
+            pattern: None if value is None else max(value, 1 - value)
+            for pattern, value in probabilities.items()
+        },
         "ready": {pattern: True for pattern in PATTERNS},
+        "operationally_ready": True,
         "models_ready": True,
         "not_ready_patterns": [],
-        "fixed_patterns": [],
-        "learned_patterns": list(PATTERNS),
+        "fixed_patterns": list(fixed_patterns),
+        "learned_patterns": [pattern for pattern in PATTERNS if pattern not in fixed_patterns],
         "uncertain_patterns": ["message_compressor"] if uncertain else [],
     }
 
@@ -141,6 +147,27 @@ def test_confident_prediction_uses_surrogate_without_training(monkeypatch):
     assert config["patterns"]["message_compressor"]["enabled"] is False
     assert harness.csv_rows[0]["decision_source"] == "SURROGATE"
     assert "[Decision Source] SURROGATE" in logs
+
+
+def test_fixed_and_learned_patterns_use_surrogate_without_llm(monkeypatch):
+    harness = Harness()
+    monkeypatch.setattr(
+        harness._distillation_surrogate,
+        "predict",
+        lambda *_args: _prediction(fixed_patterns=("client_selector",)),
+    )
+
+    config, _ = harness._decide_distillation(_base_config(), 4)
+
+    assert harness.fallback_calls == 0
+    assert harness.csv_rows[0]["decision_source"] == "SURROGATE"
+    assert harness.csv_rows[0]["fixed_patterns"] == "client_selector"
+    assert harness.csv_rows[0]["learned_patterns"] == (
+        "message_compressor,heterogeneous_data_handler"
+    )
+    assert harness.csv_rows[0]["prob_cs_on"] == ""
+    assert harness.csv_rows[0]["confidence_cs"] == ""
+    assert config["patterns"]["client_selector"]["enabled"] is True
 
 
 def test_invalid_state_falls_back_without_training():

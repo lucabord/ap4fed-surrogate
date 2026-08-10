@@ -87,6 +87,10 @@ La readiness D1 è stata resa per-pattern: le classi uniche sono decisioni
 Logistic Regression. La telemetria distingue `fixed_patterns` e
 `learned_patterns`.
 
+Una decisione `fixed` richiede ora almeno `K` etichette LLM valide concordi.
+Probabilita e confidence dei pattern fissi restano vuote e `models_ready`
+indica che esiste almeno un modello logistico utilizzabile.
+
 ### `Docker/tests/test_agent_metrics.py`
 
 Test di regressione per metadata HF, comportamento one-shot e telemetria.

@@ -169,7 +169,9 @@ class ProgressiveLogisticDistiller:
             labels = [example.labels[pattern] for example in self.examples]
             if len(set(labels)) < 2:
                 self.models[pattern] = None
-                self.fixed_labels[pattern] = labels[0] if labels else None
+                self.fixed_labels[pattern] = (
+                    labels[0] if len(labels) >= self.teacher_rounds else None
+                )
                 continue
             self.fixed_labels[pattern] = None
             features = self.pattern_features[pattern]
@@ -227,8 +229,8 @@ class ProgressiveLogisticDistiller:
                     confidences[pattern] = None
                 else:
                     fixed_patterns.append(pattern)
-                    probabilities[pattern] = float(fixed_label)
-                    confidences[pattern] = 1.0
+                    probabilities[pattern] = None
+                    confidences[pattern] = None
                     decisions[pattern] = "ON" if fixed_label else "OFF"
                 continue
             learned_patterns.append(pattern)
@@ -243,12 +245,15 @@ class ProgressiveLogisticDistiller:
             if self.uncertainty_low <= probability_on <= self.uncertainty_high:
                 uncertain_patterns.append(pattern)
 
+        operationally_ready = all(ready.values())
+        models_ready = operationally_ready and bool(learned_patterns)
         return {
             "decision": decisions,
             "probabilities": probabilities,
             "confidences": confidences,
             "ready": ready,
-            "models_ready": all(ready.values()),
+            "operationally_ready": operationally_ready,
+            "models_ready": models_ready,
             "not_ready_patterns": not_ready_patterns,
             "uncertain_patterns": uncertain_patterns,
             "fixed_patterns": fixed_patterns,

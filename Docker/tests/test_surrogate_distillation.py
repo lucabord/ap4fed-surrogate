@@ -54,30 +54,35 @@ def test_models_become_ready_after_both_classes_are_observed():
 
 def test_one_class_pattern_is_fixed_but_does_not_count_as_learned_model():
     distiller = ProgressiveLogisticDistiller()
-    distiller.add_llm_example(
-        _state(),
-        {
-            "client_selector": "ON",
-            "message_compressor": "OFF",
-            "heterogeneous_data_handler": "OFF",
-            "selection_value": 3,
-        },
-        1,
-        2,
-        teacher_phase=True,
-    )
+    decision = {
+        "client_selector": "ON",
+        "message_compressor": "OFF",
+        "heterogeneous_data_handler": "OFF",
+        "selection_value": 3,
+    }
+    distiller.add_llm_example(_state(), decision, 1, 2, teacher_phase=True)
+
+    early_prediction = distiller.predict(_state(0.5), 2)
+    assert early_prediction["fixed_patterns"] == []
+    assert set(early_prediction["not_ready_patterns"]) == set(PATTERNS)
+
+    distiller.add_llm_example(_state(1.0), decision, 2, 2, teacher_phase=True)
+    distiller.add_llm_example(_state(2.0), decision, 3, 2, teacher_phase=True)
 
     prediction = distiller.predict(_state(0.5), 2)
 
-    assert prediction["models_ready"] is True
+    assert prediction["operationally_ready"] is True
+    assert prediction["models_ready"] is False
     assert prediction["fixed_patterns"] == list(PATTERNS)
     assert prediction["learned_patterns"] == []
     assert prediction["decision"]["client_selector"] == "ON"
+    assert all(value is None for value in prediction["probabilities"].values())
+    assert all(value is None for value in prediction["confidences"].values())
 
 
 def test_fixed_pattern_can_coexist_with_learned_patterns():
     distiller = ProgressiveLogisticDistiller()
-    for round_number, state in enumerate(("OFF", "ON"), start=1):
+    for round_number, state in enumerate(("OFF", "ON", "OFF"), start=1):
         distiller.add_llm_example(
             _state(float(round_number)),
             {
@@ -98,6 +103,10 @@ def test_fixed_pattern_can_coexist_with_learned_patterns():
         "message_compressor", "heterogeneous_data_handler"
     }
     assert prediction["not_ready_patterns"] == []
+    assert prediction["operationally_ready"] is True
+    assert prediction["models_ready"] is True
+    assert prediction["probabilities"]["client_selector"] is None
+    assert prediction["confidences"]["client_selector"] is None
 
 
 def test_fallback_only_defers_training_until_end_of_teacher_phase():
