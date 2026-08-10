@@ -90,6 +90,11 @@ def load_json(path: Path) -> dict:
         return json.load(handle)
 
 
+def write_effective_config(path: Path, config: dict) -> None:
+    """Persist the validated config, including any command-line overrides."""
+    path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+
 def compose_for(config: dict) -> Path:
     policy = str(config.get("adaptation", "voting")).lower().replace("_", "-")
     if policy == "distillation":
@@ -239,6 +244,7 @@ def validate_distillation_run(
     teacher_rounds = min(
         int(config.get("distillation_teacher_rounds", 3)), adaptive_decisions
     )
+    expected_fallback = str(config.get("distillation_fallback", "voting")).strip().lower()
     previous_after = 0
     valid_sources = {"SURROGATE", "LLM_FALLBACK"}
     valid_reasons = {
@@ -249,6 +255,11 @@ def validate_distillation_run(
         round_id = int(float(row["round"]))
         source = row["decision_source"]
         reason = row["fallback_reason"]
+        if row["fallback_strategy"].strip().lower() != expected_fallback:
+            raise RuntimeError(
+                f"{run_id}: fallback strategy mismatch in round {round_id}: "
+                f"expected {expected_fallback}, found {row['fallback_strategy']}"
+            )
         if source not in valid_sources or reason not in valid_reasons:
             raise RuntimeError(f"{run_id}: invalid distillation source/reason in round {round_id}")
         before = int(number(row["training_examples_before"], "training_examples_before", run_id))
@@ -512,17 +523,18 @@ def main() -> int:
             )
         manifest.setdefault("resumed_at", []).append(datetime.now(timezone.utc).isoformat())
     else:
+        first_effective_config = effective_configs[args.modalities[0]]
         manifest = {
             "experiment_id": args.experiment_id,
             "started_at": datetime.now(timezone.utc).isoformat(),
             "runs_per_modality": args.runs,
             "modalities": list(args.modalities),
-            "distillation_fallback": args.distillation_fallback,
+            "distillation_fallback": first_effective_config.get("distillation_fallback"),
             "code": git_provenance(HERE.parent),
             "llm": {
-                "model": load_json(configs[args.modalities[0]]).get("LLM"),
+                "model": first_effective_config.get("LLM"),
                 "provider": "nscale",
-                **(load_json(configs[args.modalities[0]]).get("llm_settings") or {}),
+                **(first_effective_config.get("llm_settings") or {}),
             },
         }
     manifest["status"] = "running"
@@ -557,7 +569,7 @@ def main() -> int:
                     )
                 if PERFORMANCE_DIR.exists():
                     shutil.rmtree(PERFORMANCE_DIR)
-                shutil.copy2(config_source, CONFIG_PATH)
+                write_effective_config(CONFIG_PATH, config)
                 env = os.environ.copy()
                 env.update({
                     "AP4FED_EXPERIMENT_ID": args.experiment_id,

@@ -198,6 +198,27 @@ def test_validate_distillation_rejects_training_on_surrogate_prediction(tmp_path
         )
 
 
+def test_validate_distillation_rejects_fallback_strategy_mismatch(tmp_path):
+    run_dir = _valid_run(tmp_path)
+    _write_distillation_decisions(run_dir)
+    agent_rows = list(csv.DictReader(
+        (run_dir / "FLwithAP_agent_metrics.csv").open(newline="", encoding="utf-8")
+    ))
+
+    with pytest.raises(RuntimeError, match="fallback strategy mismatch"):
+        experiment_pipeline.validate_distillation_run(
+            run_dir,
+            "run_01",
+            {
+                "rounds": 10,
+                "adaptation": "distillation",
+                "distillation_teacher_rounds": 3,
+                "distillation_fallback": "debate",
+            },
+            agent_rows,
+        )
+
+
 def test_distillation_fallback_selects_matching_compose():
     for fallback, compose_name in (
         ("voting", "docker-compose.dynamic.voting-based.yml"),
@@ -208,3 +229,16 @@ def test_distillation_fallback_selects_matching_compose():
             "adaptation": "distillation",
             "distillation_fallback": fallback,
         }).name == compose_name
+
+
+def test_effective_config_persists_distillation_fallback_override(tmp_path):
+    runtime_config = tmp_path / "config.json"
+    config = {
+        "adaptation": "distillation",
+        "distillation_fallback": "debate",
+    }
+
+    experiment_pipeline.write_effective_config(runtime_config, config)
+
+    assert experiment_pipeline.load_json(runtime_config) == config
+    assert experiment_pipeline.load_json(runtime_config)["distillation_fallback"] == "debate"

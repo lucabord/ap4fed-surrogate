@@ -91,6 +91,10 @@ Una decisione `fixed` richiede ora almeno `K` etichette LLM valide concordi.
 Probabilita e confidence dei pattern fissi restano vuote e `models_ready`
 indica che esiste almeno un modello logistico utilizzabile.
 
+Il runner scrive ora nel file runtime la configurazione D1 effettiva, inclusi
+gli override CLI come `--distillation-fallback debate`, evitando divergenze tra
+manifest, Compose selezionato e fallback realmente eseguito.
+
 ### `Docker/tests/test_agent_metrics.py`
 
 Test di regressione per metadata HF, comportamento one-shot e telemetria.
