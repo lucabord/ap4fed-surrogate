@@ -143,11 +143,12 @@ decisione torna all'LLM.
 ```json
 {
   "adaptation": "distillation",
-  "distillation_fallback": "voting",
+  "distillation_fallback": "debate",
   "distillation_teacher_rounds": 3,
-  "distillation_uncertainty_low": 0.35,
-  "distillation_uncertainty_high": 0.65,
+  "distillation_uncertainty_low": 0.4,
+  "distillation_uncertainty_high": 0.6,
   "distillation_regularization_c": 0.1,
+  "distillation_min_votes_per_class": 2,
   "distillation_retrain_policy": "every_llm_label",
   "distillation_feature_mode": "paper_3"
 }
@@ -155,10 +156,16 @@ decisione torna all'LLM.
 
 `distillation_fallback` accetta `voting`, `role` o `debate`.
 
-La readiness D1 è per-pattern: se un pattern ha prodotto una sola classe in
-almeno `K` etichette LLM valide, viene trattato come decisione fissa conservativa e
-registrato in `fixed_patterns`; i pattern con entrambe le classi usano la
-Logistic Regression e vengono registrati in `learned_patterns`. Il surrogate
+Con fallback `debate`, D1 conserva l'array dei voti validi dell'ultimo turno e
+addestra ogni classificatore sui voti individuali invece di ridurre subito il
+teacher alla sola maggioranza `0/1`. Le chiamate fallite non diventano voti
+`OFF`; se un guardrail modifica la decisione applicata, quest'ultima resta il
+target autorevole. Per gli altri fallback viene usata la decisione finale hard.
+
+La readiness D1 è per-pattern: dopo almeno `K` esempi, un pattern resta una
+decisione fissa conservativa finché non sono disponibili almeno
+`distillation_min_votes_per_class` voti per entrambe le classi. A quel punto usa
+la Logistic Regression ed è registrato in `learned_patterns`. Il surrogate
 viene attivato solo quando tutti i pattern hanno una decisione operativa e
 almeno un pattern è realmente appreso dal modello logistico. Probabilita e
 confidence restano vuote per i pattern fissi, poiche non sono output di un
@@ -178,7 +185,8 @@ python3 Docker/experiment_pipeline.py EXP_D1_DISTILLATION_DEBATE \
 ```
 
 Sono disponibili `voting`, `role` e `debate`. Se l'opzione è omessa, viene
-usato il valore presente nei JSON, attualmente `voting`.
+usato il valore presente nei JSON, attualmente `debate` per mantenere lo stesso
+teacher delle campagne cache C1.
 `distillation_retrain_policy` accetta `every_llm_label` o `fallback_only`.
 `distillation_feature_mode` usa di default le tre feature per pattern
 `paper_3`; `interaction_6` aggiunge lo stato corrente dei tre pattern ed e
@@ -187,9 +195,9 @@ ripetuta con `K=2` e `K=4` come sweep separato.
 
 C1 caching riusa la decisione LLM del vicino di stato piu simile. D1 apprende
 invece, durante la singola run, tre boundary ON/OFF regolarizzate. D1 non legge
-label da run precedenti e aggiunge al training set solo decisioni finali prodotte
-da un fallback LLM con stato valido; una predizione surrogate non viene mai
-usata come label.
+label da run precedenti e aggiunge al training set solo target prodotti da un
+fallback LLM con stato valido; una predizione surrogate non viene mai usata
+come label.
 
 Dry run D1:
 

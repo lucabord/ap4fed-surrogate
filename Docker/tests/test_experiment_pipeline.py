@@ -106,9 +106,10 @@ def _write_distillation_decisions(run_dir, surrogate_rounds=()):
             "training_examples_after": training_examples,
             "models_ready": str(source == "SURROGATE").lower(),
             "distillation_teacher_rounds": 3,
-            "uncertainty_low": 0.35,
-            "uncertainty_high": 0.65,
+            "uncertainty_low": 0.4,
+            "uncertainty_high": 0.6,
             "regularization_c": 0.1,
+            "min_votes_per_class": 2,
             "retrain_policy": "every_llm_label",
             "feature_mode": "paper_3",
             "decision_cs": "OFF",
@@ -229,6 +230,34 @@ def test_distillation_fallback_selects_matching_compose():
             "adaptation": "distillation",
             "distillation_fallback": fallback,
         }).name == compose_name
+
+
+def test_distillation_templates_preserve_cache_c1_client_setup():
+    expected_clients = [
+        (1, "non-IID", "Same Data", "No"),
+        (2, "non-IID", "New Data", "No"),
+        (3, "IID", "New Data", "Yes"),
+        (4, "non-IID", "New Data", "Yes"),
+        (5, "IID", "Same Data", "No"),
+    ]
+
+    for modality in ("testo", "immagine"):
+        config = experiment_pipeline.load_json(
+            ROOT / "experiment_configs" / "distillation" / f"{modality}.json"
+        )
+        actual_clients = [
+            (
+                client["client_id"],
+                client["data_distribution_type"],
+                client["data_persistence_type"],
+                client["delay_combobox"],
+            )
+            for client in config["client_details"]
+        ]
+
+        assert actual_clients == expected_clients
+        assert config["patterns"]["heterogeneous_data_handler"]["enabled"] is False
+        assert config["distillation_fallback"] == "debate"
 
 
 def test_effective_config_persists_distillation_fallback_override(tmp_path):

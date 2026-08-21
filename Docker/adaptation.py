@@ -76,9 +76,10 @@ class AdaptationManager(AgentPolicyMixin):
             )
             self._distillation_surrogate = ProgressiveLogisticDistiller(
                 teacher_rounds=teacher_rounds,
-                uncertainty_low=float(default_config.get("distillation_uncertainty_low", 0.35)),
-                uncertainty_high=float(default_config.get("distillation_uncertainty_high", 0.65)),
+                uncertainty_low=float(default_config.get("distillation_uncertainty_low", 0.4)),
+                uncertainty_high=float(default_config.get("distillation_uncertainty_high", 0.6)),
                 regularization_c=float(default_config.get("distillation_regularization_c", 0.1)),
+                min_votes_per_class=int(default_config.get("distillation_min_votes_per_class", 2)),
                 retrain_policy=str(default_config.get("distillation_retrain_policy", "every_llm_label")),
                 feature_mode=str(default_config.get("distillation_feature_mode", "paper_3")),
             )

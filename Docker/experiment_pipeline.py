@@ -47,11 +47,14 @@ REQUIRED_DISTILLATION_FIELDS = {
     "training_examples_before", "training_examples_after", "models_ready",
     "not_ready_patterns", "fixed_patterns", "learned_patterns", "uncertain_patterns",
     "distillation_teacher_rounds",
-    "uncertainty_low", "uncertainty_high", "regularization_c", "retrain_policy",
+    "uncertainty_low", "uncertainty_high", "regularization_c",
+    "min_votes_per_class", "retrain_policy",
     "feature_mode", "decision_cs", "decision_mc", "decision_hdh",
     "decision_selection_value", "prob_cs_on", "prob_mc_on", "prob_hdh_on",
     "confidence_cs", "confidence_mc", "confidence_hdh", "selected_features_cs",
     "selected_features_mc", "selected_features_hdh",
+    "teacher_votes_cs", "teacher_votes_mc", "teacher_votes_hdh",
+    "teacher_prob_cs_on", "teacher_prob_mc_on", "teacher_prob_hdh_on",
     "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds",
     "total_decision_time_seconds",
     *{f"state_{name}" for name in DISTILLATION_STATE_FEATURES},
@@ -146,13 +149,15 @@ def validate_config(config: dict, modality: str) -> None:
         teacher_rounds = int(config.get("distillation_teacher_rounds", 3))
         if not 1 <= teacher_rounds < int(config["rounds"]):
             raise ValueError(f"{modality}: distillation_teacher_rounds must satisfy 1 <= K < rounds")
-        uncertainty_low = float(config.get("distillation_uncertainty_low", 0.35))
-        uncertainty_high = float(config.get("distillation_uncertainty_high", 0.65))
+        uncertainty_low = float(config.get("distillation_uncertainty_low", 0.4))
+        uncertainty_high = float(config.get("distillation_uncertainty_high", 0.6))
         if not 0.0 <= uncertainty_low < uncertainty_high <= 1.0:
             raise ValueError(f"{modality}: invalid distillation uncertainty interval")
         regularization_c = float(config.get("distillation_regularization_c", 0.1))
         if not math.isfinite(regularization_c) or regularization_c <= 0.0:
             raise ValueError(f"{modality}: distillation_regularization_c must be positive")
+        if int(config.get("distillation_min_votes_per_class", 2)) < 1:
+            raise ValueError(f"{modality}: distillation_min_votes_per_class must be at least 1")
         retrain_policy = str(
             config.get("distillation_retrain_policy", "every_llm_label")
         ).strip()
@@ -321,6 +326,9 @@ def validate_distillation_run(
         "mean_cs_confidence": mean_optional("confidence_cs"),
         "mean_mc_confidence": mean_optional("confidence_mc"),
         "mean_hdh_confidence": mean_optional("confidence_hdh"),
+        "mean_teacher_cs_on": mean_optional("teacher_prob_cs_on"),
+        "mean_teacher_mc_on": mean_optional("teacher_prob_mc_on"),
+        "mean_teacher_hdh_on": mean_optional("teacher_prob_hdh_on"),
         "total_surrogate_reasoning_time_s": sum(
             number(row["surrogate_reasoning_time_seconds"], "surrogate_reasoning_time_seconds", run_id)
             for row in rows

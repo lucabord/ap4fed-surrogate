@@ -23,11 +23,14 @@ class DistillationAgentPolicyMixin:
         "training_examples_before", "training_examples_after", "models_ready",
         "not_ready_patterns", "fixed_patterns", "learned_patterns", "uncertain_patterns",
         "distillation_teacher_rounds",
-        "uncertainty_low", "uncertainty_high", "regularization_c", "retrain_policy",
+        "uncertainty_low", "uncertainty_high", "regularization_c",
+        "min_votes_per_class", "retrain_policy",
         "feature_mode", "decision_cs", "decision_mc", "decision_hdh",
         "decision_selection_value", "prob_cs_on", "prob_mc_on", "prob_hdh_on",
         "confidence_cs", "confidence_mc", "confidence_hdh", "selected_features_cs",
         "selected_features_mc", "selected_features_hdh",
+        "teacher_votes_cs", "teacher_votes_mc", "teacher_votes_hdh",
+        "teacher_prob_cs_on", "teacher_prob_mc_on", "teacher_prob_hdh_on",
         *[f"state_{name}" for name in STATE_FEATURE_NAMES],
         "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds",
         "total_decision_time_seconds",
@@ -207,6 +210,8 @@ class DistillationAgentPolicyMixin:
 
         fallback_logs: List[str] = []
         fallback_llm_time = 0.0
+        teacher_decisions: List[Dict] = []
+        teacher_votes = {pattern: tuple() for pattern in PATTERNS}
         if use_surrogate:
             decision = prediction["decision"]
         else:
@@ -216,12 +221,19 @@ class DistillationAgentPolicyMixin:
             )
             fallback_llm_time = time.perf_counter() - fallback_started
             decision = self._decision_from_distillation_config(fallback_config)
+            if fallback_strategy == "debate":
+                teacher_decisions = list(
+                    getattr(self, "_last_debate_agent_decisions", []) or []
+                )
 
         post_started = time.perf_counter()
         new_config, applied_decision = self._apply_distillation_decision(
             base_config, decision, logs
         )
         if not use_surrogate and state_valid:
+            teacher_votes = surrogate.build_teacher_votes(
+                applied_decision, teacher_decisions
+            )
             surrogate.add_llm_example(
                 state_vector,
                 applied_decision,
@@ -229,6 +241,7 @@ class DistillationAgentPolicyMixin:
                 low_spec_clients,
                 teacher_phase=teacher_phase,
                 end_teacher_phase=teacher_phase and current_round == surrogate.teacher_rounds,
+                teacher_votes=teacher_votes,
             )
         surrogate_reasoning_time += time.perf_counter() - post_started
         training_after = surrogate.training_example_count
@@ -241,6 +254,14 @@ class DistillationAgentPolicyMixin:
         fixed = prediction["fixed_patterns"]
         learned = prediction["learned_patterns"]
         uncertain = prediction["uncertain_patterns"]
+        teacher_probabilities = {
+            pattern: (
+                sum(teacher_votes[pattern]) / len(teacher_votes[pattern])
+                if teacher_votes[pattern]
+                else None
+            )
+            for pattern in PATTERNS
+        }
         logs.extend(fallback_logs)
         logs.extend([
             f"[State Vector] {'VALID' if state_valid else 'INVALID'}"
@@ -263,6 +284,10 @@ class DistillationAgentPolicyMixin:
             f"MC_ON={self._format_probability(probabilities['message_compressor'])}; "
             f"HDH_ON={self._format_probability(probabilities['heterogeneous_data_handler'])}",
             f"[Uncertain Patterns] {','.join(uncertain) if uncertain else 'NONE'}",
+            "[Teacher Soft Targets] "
+            f"CS_ON={self._format_probability(teacher_probabilities['client_selector'])}; "
+            f"MC_ON={self._format_probability(teacher_probabilities['message_compressor'])}; "
+            f"HDH_ON={self._format_probability(teacher_probabilities['heterogeneous_data_handler'])}",
             f"[Decision Source] {'SURROGATE' if use_surrogate else 'LLM_FALLBACK'}",
             f"[Fallback Reason] {fallback_reason}",
             f"[Decision] CS={applied_decision['client_selector']}; "
@@ -304,6 +329,7 @@ class DistillationAgentPolicyMixin:
             "uncertainty_low": surrogate.uncertainty_low,
             "uncertainty_high": surrogate.uncertainty_high,
             "regularization_c": surrogate.regularization_c,
+            "min_votes_per_class": surrogate.min_votes_per_class,
             "retrain_policy": surrogate.retrain_policy,
             "feature_mode": surrogate.feature_mode,
             "decision_cs": applied_decision["client_selector"],
@@ -319,6 +345,12 @@ class DistillationAgentPolicyMixin:
             "selected_features_cs": ",".join(surrogate.selected_features("client_selector")),
             "selected_features_mc": ",".join(surrogate.selected_features("message_compressor")),
             "selected_features_hdh": ",".join(surrogate.selected_features("heterogeneous_data_handler")),
+            "teacher_votes_cs": ",".join(str(value) for value in teacher_votes["client_selector"]),
+            "teacher_votes_mc": ",".join(str(value) for value in teacher_votes["message_compressor"]),
+            "teacher_votes_hdh": ",".join(str(value) for value in teacher_votes["heterogeneous_data_handler"]),
+            "teacher_prob_cs_on": teacher_probabilities["client_selector"] if teacher_probabilities["client_selector"] is not None else "",
+            "teacher_prob_mc_on": teacher_probabilities["message_compressor"] if teacher_probabilities["message_compressor"] is not None else "",
+            "teacher_prob_hdh_on": teacher_probabilities["heterogeneous_data_handler"] if teacher_probabilities["heterogeneous_data_handler"] is not None else "",
             **state_columns,
             "surrogate_reasoning_time_seconds": surrogate_reasoning_time,
             "fallback_llm_time_seconds": fallback_llm_time,

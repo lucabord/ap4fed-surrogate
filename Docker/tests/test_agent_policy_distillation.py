@@ -97,6 +97,24 @@ class Harness(DistillationAgentPolicyMixin):
         self.fallback_calls += 1
         config = _base_config()
         config["patterns"]["message_compressor"]["enabled"] = True
+        if fallback_strategy == "debate":
+            self._last_debate_agent_decisions = [
+                {
+                    "client_selector": "OFF",
+                    "message_compressor": "OFF",
+                    "heterogeneous_data_handler": "OFF",
+                },
+                {
+                    "client_selector": "OFF",
+                    "message_compressor": "ON",
+                    "heterogeneous_data_handler": "OFF",
+                },
+                {
+                    "client_selector": "OFF",
+                    "message_compressor": "ON",
+                    "heterogeneous_data_handler": "OFF",
+                },
+            ]
         return config, ["[Fallback] voting"]
 
     def _fix_selection_value(self, value, config=None):
@@ -131,6 +149,20 @@ def test_uncertain_probability_triggers_one_valid_llm_fallback(monkeypatch):
     assert harness._distillation_surrogate.training_example_count == 1
     assert harness.csv_rows[0]["fallback_reason"] == "uncertain_prediction"
     assert "[Decision Source] LLM_FALLBACK" in logs
+
+
+def test_debate_fallback_trains_on_vote_array_and_logs_soft_target():
+    harness = Harness()
+    harness.default_config["distillation_fallback"] = "debate"
+
+    harness._decide_distillation(_base_config(), 1)
+
+    example = harness._distillation_surrogate.examples[0]
+    assert example.teacher_votes["client_selector"] == (0, 0, 0)
+    assert example.teacher_votes["message_compressor"] == (0, 1, 1)
+    assert example.teacher_votes["heterogeneous_data_handler"] == (0, 0, 0)
+    assert harness.csv_rows[0]["teacher_votes_mc"] == "0,1,1"
+    assert harness.csv_rows[0]["teacher_prob_mc_on"] == 2 / 3
 
 
 def test_confident_prediction_uses_surrogate_without_training(monkeypatch):

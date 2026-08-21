@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
@@ -54,6 +54,7 @@ FEATURE_MODES = {
 class DistillationExample:
     state: Dict[str, float]
     labels: Dict[str, int]
+    teacher_votes: Dict[str, Tuple[int, ...]]
     round_number: int
     selection_value: Optional[int] = None
 
@@ -64,9 +65,10 @@ class ProgressiveLogisticDistiller:
     def __init__(
         self,
         teacher_rounds: int = 3,
-        uncertainty_low: float = 0.35,
-        uncertainty_high: float = 0.65,
+        uncertainty_low: float = 0.4,
+        uncertainty_high: float = 0.6,
         regularization_c: float = 0.1,
+        min_votes_per_class: int = 2,
         retrain_policy: str = "every_llm_label",
         feature_mode: str = "paper_3",
     ):
@@ -76,6 +78,8 @@ class ProgressiveLogisticDistiller:
             raise ValueError("uncertainty bounds must satisfy 0 <= low < high <= 1")
         if not math.isfinite(float(regularization_c)) or float(regularization_c) <= 0.0:
             raise ValueError("regularization_c must be positive")
+        if int(min_votes_per_class) < 1:
+            raise ValueError("min_votes_per_class must be at least 1")
         if retrain_policy not in {"fallback_only", "every_llm_label"}:
             raise ValueError("invalid retrain_policy")
         if feature_mode not in FEATURE_MODES:
@@ -85,6 +89,7 @@ class ProgressiveLogisticDistiller:
         self.uncertainty_low = float(uncertainty_low)
         self.uncertainty_high = float(uncertainty_high)
         self.regularization_c = float(regularization_c)
+        self.min_votes_per_class = int(min_votes_per_class)
         self.retrain_policy = retrain_policy
         self.feature_mode = feature_mode
         self.pattern_features = copy.deepcopy(FEATURE_MODES[feature_mode])
@@ -131,6 +136,38 @@ class ProgressiveLogisticDistiller:
             labels[pattern] = 1 if value == "ON" else 0
         return labels
 
+    @classmethod
+    def build_teacher_votes(
+        cls,
+        final_llm_decision: Dict,
+        teacher_decisions: Optional[Sequence[Dict]] = None,
+    ) -> Dict[str, Tuple[int, ...]]:
+        """Return valid per-agent votes, falling back to the applied hard label.
+
+        If the vote majority differs from the decision that was actually applied
+        (for example after a safety override), the applied label remains the
+        authoritative target for that pattern.
+        """
+        hard_labels = cls._binary_labels(final_llm_decision)
+        votes: Dict[str, Tuple[int, ...]] = {}
+        for pattern in PATTERNS:
+            valid = []
+            for decision in teacher_decisions or ():
+                if not isinstance(decision, dict):
+                    continue
+                value = str(decision.get(pattern, "")).strip().upper()
+                if value in {"ON", "OFF"}:
+                    valid.append(1 if value == "ON" else 0)
+            if valid:
+                on_count = sum(valid)
+                off_count = len(valid) - on_count
+                majority = 1 if on_count > off_count else 0 if off_count > on_count else None
+                if majority is None or majority == hard_labels[pattern]:
+                    votes[pattern] = tuple(valid)
+                    continue
+            votes[pattern] = (hard_labels[pattern],)
+        return votes
+
     def add_llm_example(
         self,
         state_vector: List[float],
@@ -140,10 +177,23 @@ class ProgressiveLogisticDistiller:
         *,
         teacher_phase: bool,
         end_teacher_phase: bool = False,
+        teacher_votes: Optional[Dict[str, Sequence[int]]] = None,
     ) -> None:
         """Store one authoritative LLM label and retrain according to policy."""
         context = self._state_context(state_vector, number_of_lowspec_clients)
         labels = self._binary_labels(final_llm_decision)
+        normalized_votes = {}
+        for pattern in PATTERNS:
+            try:
+                raw_votes = tuple(
+                    int(value) for value in (teacher_votes or {}).get(pattern, ())
+                )
+            except (TypeError, ValueError):
+                raw_votes = ()
+            if raw_votes and all(value in {0, 1} for value in raw_votes):
+                normalized_votes[pattern] = raw_votes
+            else:
+                normalized_votes[pattern] = (labels[pattern],)
         selection_value = None
         if labels["client_selector"] == 1:
             try:
@@ -154,6 +204,7 @@ class ProgressiveLogisticDistiller:
             DistillationExample(
                 state=context,
                 labels=labels,
+                teacher_votes=normalized_votes,
                 round_number=int(round_number),
                 selection_value=selection_value,
             )
@@ -166,23 +217,36 @@ class ProgressiveLogisticDistiller:
 
     def retrain(self) -> None:
         for pattern in PATTERNS:
-            labels = [example.labels[pattern] for example in self.examples]
-            if len(set(labels)) < 2:
+            votes = [
+                vote
+                for example in self.examples
+                for vote in example.teacher_votes[pattern]
+            ]
+            on_count = sum(votes)
+            off_count = len(votes) - on_count
+            enough_examples = len(self.examples) >= self.teacher_rounds
+            enough_votes = min(on_count, off_count) >= self.min_votes_per_class
+            if not enough_examples or not enough_votes:
                 self.models[pattern] = None
-                self.fixed_labels[pattern] = (
-                    labels[0] if len(labels) >= self.teacher_rounds else None
-                )
+                if enough_examples and on_count != off_count:
+                    self.fixed_labels[pattern] = 1 if on_count > off_count else 0
+                else:
+                    self.fixed_labels[pattern] = None
                 continue
             self.fixed_labels[pattern] = None
             features = self.pattern_features[pattern]
-            matrix = [[example.state[name] for name in features] for example in self.examples]
+            matrix = []
+            labels = []
+            for example in self.examples:
+                row = [example.state[name] for name in features]
+                for vote in example.teacher_votes[pattern]:
+                    matrix.append(row)
+                    labels.append(vote)
             model = Pipeline([
                 ("scaler", StandardScaler()),
                 ("classifier", LogisticRegression(
-                    penalty="l2",
                     C=self.regularization_c,
-                    solver="liblinear",
-                    class_weight="balanced",
+                    solver="lbfgs",
                     max_iter=1000,
                     random_state=0,
                 )),

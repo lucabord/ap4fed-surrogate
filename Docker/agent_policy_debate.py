@@ -22,6 +22,9 @@ class DebateAgentPolicyMixin:
         )
         MODEL, MODE = self.sa_model, "few-shot"
         logs: List[str] = []
+        # D1 consumes the valid last-turn opinions as a soft teacher target.
+        # Clear this on every call so a failed debate cannot reuse stale votes.
+        self._last_debate_agent_decisions = []
 
         try:
             N_TURNS = int(os.environ.get("DEBATE_TURNS", "5"))
@@ -140,7 +143,8 @@ class DebateAgentPolicyMixin:
             mc_consensus, mc_majority = _majority(mc_vals)
             hh_consensus, hh_majority = _majority(hh_vals)
 
-            final_decisions_last_turn = agent_decisions
+            final_decisions_last_turn = copy.deepcopy(agent_decisions)
+            self._last_debate_agent_decisions = copy.deepcopy(agent_decisions)
             last_cs_consensus, last_mc_consensus, last_hh_consensus = cs_consensus, mc_consensus, hh_consensus
             last_cs_majority, last_mc_majority, last_hh_majority = cs_majority, mc_majority, hh_majority
 

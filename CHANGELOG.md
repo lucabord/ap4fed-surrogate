@@ -51,8 +51,9 @@ provider, request ID e finish reason anche per le risposte non utilizzabili.
 ### `Docker/surrogate_distillation.py`
 
 Dataset run-local e tre pipeline `StandardScaler` + `LogisticRegression`, una
-per pattern. I modelli usano solo decisioni finali etichettate dall'LLM e non
-vengono mai addestrati sulle proprie predizioni.
+per pattern. Con teacher debate i modelli apprendono dall'array dei voti validi
+dell'ultimo turno, senza `class_weight=balanced`; per gli altri fallback usano
+la decisione finale hard. Non vengono mai addestrati sulle proprie predizioni.
 
 ### `Docker/agent_policy_distillation.py`
 
@@ -75,17 +76,19 @@ Template equivalente per FashionMNIST mixed IID/non-IID e CNN 16k.
 
 ### `Docker/experiment_configs/distillation/testo.json` e `immagine.json`
 
-Template D1 con fallback voting, `K=3`, intervallo di incertezza `[0.35, 0.65]`,
-regolarizzazione `C=0.1` e feature mode `paper_3`.
+Template D1 con fallback debate, `K=3`, intervallo di incertezza `[0.4, 0.6]`,
+regolarizzazione `C=0.1`, almeno due voti per classe e feature mode `paper_3`.
+La distribuzione dei client, la persistenza dei dati, i delay e i pattern
+iniziali coincidono con il setup delle campagne cache C1.
 
 Il fallback D1 può essere scelto per campagna con
 `--distillation-fallback voting|role|debate`; il runner usa il relativo file
 Compose e salva la configurazione effettiva dentro ogni run.
 
-La readiness D1 è stata resa per-pattern: le classi uniche sono decisioni
-`fixed`, mentre i pattern con etichette `ON` e `OFF` sono addestrati con
-Logistic Regression. La telemetria distingue `fixed_patterns` e
-`learned_patterns`.
+La readiness D1 è stata resa per-pattern: un pattern resta `fixed` finché non
+sono presenti almeno due voti validi per entrambe le classi; in seguito viene
+addestrato con Logistic Regression. La telemetria distingue `fixed_patterns`,
+`learned_patterns`, array dei voti e probabilità soft del teacher.
 
 Una decisione `fixed` richiede ora almeno `K` etichette LLM valide concordi.
 Probabilita e confidence dei pattern fissi restano vuote e `models_ready`
