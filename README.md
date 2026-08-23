@@ -239,6 +239,43 @@ Ogni run D1 produce anche `FLwithAP_distillation_decisions.csv`, con sorgente
 della decisione, motivazione del fallback, stato dei modelli, probabilita,
 confidenze, feature selezionate, dimensione del training set e tempi separati.
 
+### Sensitivity dell'intervallo di incertezza
+
+La prima fase della sensitivity mantiene `teacher_rounds=3`, `C=0.1`,
+`min_votes_per_class=2` e fallback `debate`. La campagna esistente
+`EXP_D1_DISTILLATION_DEBATE_SOFT_V1` copre gia `[0.40, 0.60]`; il runner
+dedicato esegue in sequenza soltanto i due punti mancanti:
+
+- `EXP_D1_SENS_U10_K3`: `[0.45, 0.55]`;
+- `EXP_D1_SENS_U30_K3`: `[0.35, 0.65]`.
+
+Prima valida entrambe le configurazioni senza avviare Docker:
+
+```bash
+python3 Docker/run_distillation_interval_sensitivity.py --dry-run
+```
+
+Poi esegue le due campagne complete, 10 run per testo e 10 per immagine per
+ciascun intervallo:
+
+```bash
+export HF_TOKEN="<token-hugging-face>"
+python3 Docker/run_distillation_interval_sensitivity.py
+```
+
+Il repository dei risultati predefinito e il sibling `thesis-experiments`; si
+puo cambiare con `--results-repo`. Se l'esecuzione si interrompe, lo stesso
+comando con `--resume` conserva le run valide e continua da quelle mancanti:
+
+```bash
+python3 Docker/run_distillation_interval_sensitivity.py --resume
+```
+
+Il piano versionato e in
+`Docker/experiment_configs/distillation_sensitivity/intervals.json`. Le config
+complete vengono generate dai template D1 in una directory temporanea e ogni
+run archivia comunque il proprio `config.json` effettivo.
+
 ## Dry run
 
 Controlla configurazioni e percorsi senza avviare Docker:

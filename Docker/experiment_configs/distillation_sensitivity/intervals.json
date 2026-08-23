@@ -1,0 +1,31 @@
+{
+  "description": "Stage 1 distillation sensitivity: keep K=3 and vary only the symmetric uncertainty interval.",
+  "reference_campaign": {
+    "experiment_id": "EXP_D1_DISTILLATION_DEBATE_SOFT_V1",
+    "distillation_uncertainty_low": 0.4,
+    "distillation_uncertainty_high": 0.6
+  },
+  "fixed_parameters": {
+    "adaptation": "distillation",
+    "distillation_fallback": "debate",
+    "distillation_teacher_rounds": 3,
+    "distillation_regularization_c": 0.1,
+    "distillation_min_votes_per_class": 2,
+    "distillation_retrain_policy": "every_llm_label",
+    "distillation_feature_mode": "paper_3"
+  },
+  "campaigns": [
+    {
+      "experiment_id": "EXP_D1_SENS_U10_K3",
+      "label": "uncertainty_[0.45_0.55]_K3",
+      "distillation_uncertainty_low": 0.45,
+      "distillation_uncertainty_high": 0.55
+    },
+    {
+      "experiment_id": "EXP_D1_SENS_U30_K3",
+      "label": "uncertainty_[0.35_0.65]_K3",
+      "distillation_uncertainty_low": 0.35,
+      "distillation_uncertainty_high": 0.65
+    }
+  ]
+}
