@@ -12,7 +12,16 @@
     "message_compressor": {"enabled": false, "params": {}},
     "model_co-versioning_registry": {"enabled": false, "params": {}},
     "multi-task_model_trainer": {"enabled": false, "params": {}},
-    "heterogeneous_data_handler": {"enabled": false, "params": {}}
+    "heterogeneous_data_handler": {
+      "enabled": true,
+      "params": {
+        "mode": "image",
+        "non_iid_alpha_override": 0.6,
+        "class_skew": true,
+        "skew_degree": 0.6,
+        "augmentation_intensity": "medium"
+      }
+    }
   },
   "client_generation_mode": "manual",
   "client_profiles": [],
