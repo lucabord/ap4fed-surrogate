@@ -13,7 +13,7 @@ from collections import Counter
 from collections import OrderedDict
 from logging import INFO
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 import numpy as np
 import torch
 import torch.nn as nn
@@ -146,6 +146,56 @@ vutils.make_grid = make_grid_no_range
 current_dir = os.path.abspath(os.path.dirname(__file__))
 config_dir = os.path.join(current_dir, 'configuration')
 config_file = os.path.join(config_dir, 'config.json')
+
+
+def _clamp_float(value, default: float, min_value: float, max_value: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(min_value, min(max_value, parsed))
+
+
+def get_hdh_params(config: Optional[dict] = None) -> dict:
+    if config is None:
+        try:
+            with open(config_file, "r") as f:
+                config = json.load(f)
+        except Exception:
+            config = {}
+    hdh_config = config.get("patterns", {}).get("heterogeneous_data_handler", {}) or {}
+    params = hdh_config.get("params", {}) or {}
+    intensity = str(params.get("augmentation_intensity", "low")).strip().lower()
+    if intensity not in {"low", "medium", "high"}:
+        intensity = "low"
+    return {
+        "enabled": bool(hdh_config.get("enabled", False)),
+        "mode": str(params.get("mode", "auto")).strip().lower(),
+        "non_iid_alpha_override": params.get("non_iid_alpha_override"),
+        "class_skew": bool(params.get("class_skew", False)),
+        "skew_degree": _clamp_float(params.get("skew_degree"), 0.0, 0.0, 1.0),
+        "augmentation_intensity": intensity,
+        "enabled_clients": params.get("enabled_clients", []),
+    }
+
+
+def _hdh_applies_to_dataset(params: dict, dataset_name: str) -> bool:
+    mode = params.get("mode", "auto")
+    is_text = normalize_dataset_name(dataset_name) == "AGNEWS"
+    if mode == "text":
+        return is_text
+    if mode == "image":
+        return not is_text
+    return True
+
+
+def _gan_settings_for_intensity(intensity: str) -> dict:
+    settings = {
+        "low": {"epochs": 1, "batch_size": 32, "latent_dim": 100},
+        "medium": {"epochs": 2, "batch_size": 32, "latent_dim": 128},
+        "high": {"epochs": 3, "batch_size": 64, "latent_dim": 128},
+    }
+    return settings.get(intensity, settings["low"])
 
 
 def get_valid_downscale_size(size: int) -> int:
@@ -552,8 +602,16 @@ def get_non_iid_indices(dataset,
     return selected
 
 
-def build_client_partition_map(trainset, client_details, dataset_name, alpha=0.5, seed=1234):
+def build_client_partition_map(trainset, client_details, dataset_name, alpha=0.5, seed=1234, hdh_params=None):
     dataset_name = normalize_dataset_name(dataset_name)
+    hdh_params = hdh_params or {}
+    alpha_override = hdh_params.get("non_iid_alpha_override")
+    use_alpha_override = (
+        bool(hdh_params.get("enabled"))
+        and
+        alpha_override is not None
+        and _hdh_applies_to_dataset(hdh_params, dataset_name)
+    )
     same_dataset_clients = [
         client for client in client_details
         if normalize_dataset_name(client.get("dataset", "")) == dataset_name
@@ -597,7 +655,11 @@ def build_client_partition_map(trainset, client_details, dataset_name, alpha=0.5
     if non_iid_client_ids:
         for client_id in non_iid_client_ids:
             client_detail = client_detail_by_id.get(client_id, {})
-            client_alpha = client_detail.get("non_iid_alpha", client_detail.get("alpha_dirichlet", alpha))
+            client_alpha = (
+                alpha_override
+                if use_alpha_override
+                else client_detail.get("non_iid_alpha", client_detail.get("alpha_dirichlet", alpha))
+            )
             try:
                 client_alpha = float(client_alpha)
             except Exception:
@@ -908,6 +970,17 @@ def load_data(client_config, GLOBAL_ROUND_COUNTER, dataset_name_override=None):
     total_rounds = full_config.get("rounds")
     all_client_details = full_config.get("client_details", [])
     partition_seed = int(full_config.get("partition_seed", 1234))
+    hdh_params = get_hdh_params(full_config)
+    if (
+        hdh_params.get("enabled")
+        and hdh_params.get("non_iid_alpha_override") is not None
+        and _hdh_applies_to_dataset(hdh_params, DATASET_NAME)
+    ):
+        log(
+            INFO,
+            f"[HDH PARAMS] dataset={DATASET_NAME} mode={hdh_params['mode']} "
+            f"non_iid_alpha_override={hdh_params['non_iid_alpha_override']}",
+        )
 
     partition_map = build_client_partition_map(
         trainset,
@@ -915,6 +988,7 @@ def load_data(client_config, GLOBAL_ROUND_COUNTER, dataset_name_override=None):
         DATASET_NAME,
         alpha=0.5,
         seed=partition_seed,
+        hdh_params=hdh_params,
     )
     client_id = int(client_config.get("client_id", os.environ.get("CLIENT_ID", "1")))
     client_indices = partition_map.get(client_id, [])
@@ -1083,12 +1157,26 @@ def balance_dataset_with_gan(
         latent_dim=100,
         epochs=1,
         batch_size=32,
+        hdh_params=None,
         device=DEVICE,
 ):
     counts = Counter(lbl.item() for _, lbl in trainset)
     total = len(trainset)
+    hdh_params = hdh_params or {}
     if target_per_class is None:
         target_per_class = total // num_classes
+    if hdh_params.get("enabled") and hdh_params.get("class_skew") and counts:
+        skew_degree = _clamp_float(hdh_params.get("skew_degree"), 0.0, 0.0, 1.0)
+        uniform_target = total // num_classes
+        max_class_count = max(counts.values())
+        target_per_class = max(1, int(round(
+            ((1.0 - skew_degree) * uniform_target) + (skew_degree * max_class_count)
+        )))
+        log(
+            INFO,
+            f"[HDH PARAMS] class_skew=True skew_degree={skew_degree} "
+            f"target_per_class={target_per_class}",
+        )
 
     under_cls = [c for c, cnt in counts.items() if 0 < cnt < target_per_class]
     if not under_cls:
@@ -1182,6 +1270,10 @@ def rebalance_trainloader_with_gan(trainloader):
     global DATASET_NAME
     if DATASET_NAME not in AVAILABLE_DATASETS:
         raise ValueError(f"[ERROR] Dataset '{DATASET_NAME}' non trovato in AVAILABLE_DATASETS.")
+    hdh_params = get_hdh_params()
+    if not hdh_params.get("enabled") or not _hdh_applies_to_dataset(hdh_params, DATASET_NAME):
+        log(INFO, f"[HDH PARAMS] Skipping HDH for dataset={DATASET_NAME} mode={hdh_params['mode']}")
+        return trainloader, 0.0
     if DATASET_NAME == "AGNEWS":
         base = []
         counts = Counter()
@@ -1218,20 +1310,40 @@ def rebalance_trainloader_with_gan(trainloader):
         ), hdh_ms
     dataset_config = AVAILABLE_DATASETS[DATASET_NAME]
 
-    batch_size = 32
+    gan_settings = _gan_settings_for_intensity(hdh_params["augmentation_intensity"])
+    batch_size = gan_settings["batch_size"]
     base = []
     for x, y in trainloader:
         for xi, yi in zip(x, y):
             base.append((xi, yi))
 
+    log(
+        INFO,
+        f"[HDH PARAMS] dataset={DATASET_NAME} mode={hdh_params['mode']} "
+        f"augmentation_intensity={hdh_params['augmentation_intensity']} "
+        f"gan_epochs={gan_settings['epochs']} gan_batch_size={batch_size} "
+        f"latent_dim={gan_settings['latent_dim']}",
+    )
     trainset = balance_dataset_with_gan(
         base,
         num_classes=dataset_config["num_classes"],
         target_per_class=len(base) // dataset_config["num_classes"],
+        latent_dim=gan_settings["latent_dim"],
+        epochs=gan_settings["epochs"],
+        batch_size=batch_size,
+        hdh_params=hdh_params,
     )
 
     ds_name = DATASET_NAME.lower()
-    if "cifar" in ds_name:
+    if hdh_params.get("class_skew"):
+        counts = Counter(int(yi.item()) if torch.is_tensor(yi) else int(yi) for _, yi in base)
+        uniform_target = len(base) // dataset_config["num_classes"]
+        max_class_count = max(counts.values()) if counts else uniform_target
+        skew_degree = _clamp_float(hdh_params.get("skew_degree"), 0.0, 0.0, 1.0)
+        max_limit = max(1, int(round(
+            ((1.0 - skew_degree) * uniform_target) + (skew_degree * max_class_count)
+        )))
+    elif "cifar" in ds_name:
         max_limit = 5000
     elif "imagenet" in ds_name:
         max_limit = 1300

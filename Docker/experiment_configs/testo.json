@@ -6,7 +6,7 @@
   "adaptation": "voting",
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
   "llm_settings": {
-    "max_output_tokens": 20000,
+    "max_output_tokens": 4096,
     "timeout_seconds": 180,
     "max_retries": 0,
     "input_cost_per_million_usd": 0.05,

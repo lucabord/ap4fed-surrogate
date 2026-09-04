@@ -45,6 +45,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=10, help="Independent runs per modality")
     parser.add_argument("--modalities", nargs="+", choices=("testo", "immagine"), default=("testo", "immagine"))
     parser.add_argument("--config-dir", type=Path, default=HERE / "experiment_configs")
+    parser.add_argument("--adaptation", choices=("voting", "role", "debate"), help="Override adaptation in all modality configs")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument(
         "--resume",
@@ -59,6 +60,13 @@ def parse_args() -> argparse.Namespace:
 def load_json(path: Path) -> dict:
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def effective_config(path: Path, adaptation: str | None = None) -> dict:
+    config = load_json(path)
+    if adaptation:
+        config["adaptation"] = adaptation
+    return config
 
 
 def compose_for(config: dict) -> Path:
@@ -100,6 +108,29 @@ def validate_config(config: dict, modality: str) -> None:
     compose_for(config)
 
 
+def expected_adaptation_for_experiment(experiment_id: str) -> str | None:
+    upper_id = experiment_id.upper()
+    if "VOTING" in upper_id:
+        return "voting"
+    if "ROLE" in upper_id:
+        return "role"
+    if "DEBATE" in upper_id:
+        return "debate"
+    return None
+
+
+def validate_experiment_policy(experiment_id: str, config: dict, modality: str) -> None:
+    expected = expected_adaptation_for_experiment(experiment_id)
+    if expected is None:
+        return
+    actual = str(config.get("adaptation", "")).strip().lower()
+    if actual != expected:
+        raise ValueError(
+            f"{modality}: experiment_id={experiment_id} implies adaptation={expected!r}, "
+            f"but config contains adaptation={config.get('adaptation')!r}"
+        )
+
+
 def run_command(command: list[str], env: dict, log_path: Path, cwd: Path = HERE) -> None:
     with log_path.open("a", encoding="utf-8") as log:
         log.write("$ " + " ".join(command) + "\n")
@@ -108,9 +139,9 @@ def run_command(command: list[str], env: dict, log_path: Path, cwd: Path = HERE)
         raise RuntimeError(f"Command failed ({completed.returncode}); see {log_path}")
 
 
-def copy_run_outputs(run_dir: Path, config_source: Path, log_path: Path) -> None:
+def copy_run_outputs(run_dir: Path, config: dict, log_path: Path) -> None:
     run_dir.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(config_source, run_dir / "config.json")
+    (run_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     shutil.copy2(log_path, run_dir / "execution.log")
     if not PERFORMANCE_DIR.exists():
         raise RuntimeError("performance directory was not produced")
@@ -298,8 +329,9 @@ def main() -> int:
         raise FileExistsError(f"Refusing to overwrite existing experiment: {experiment_root}")
     configs = {m: args.config_dir / f"{m}.json" for m in args.modalities}
     for modality, path in configs.items():
-        config = load_json(path)
+        config = effective_config(path, args.adaptation)
         validate_config(config, modality)
+        validate_experiment_policy(args.experiment_id, config, modality)
         print(f"validated {modality}: {path}")
     if args.dry_run:
         return 0
@@ -324,16 +356,16 @@ def main() -> int:
             "modalities": list(args.modalities),
             "code": git_provenance(HERE.parent),
             "llm": {
-                "model": load_json(configs[args.modalities[0]]).get("LLM"),
+                "model": effective_config(configs[args.modalities[0]], args.adaptation).get("LLM"),
                 "provider": "nscale",
-                **(load_json(configs[args.modalities[0]]).get("llm_settings") or {}),
+                **(effective_config(configs[args.modalities[0]], args.adaptation).get("llm_settings") or {}),
             },
         }
     manifest["status"] = "running"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     try:
         for modality, config_source in configs.items():
-            config = load_json(config_source)
+            config = effective_config(config_source, args.adaptation)
             compose = compose_for(config)
             modality_dir = experiment_root / modality
             modality_dir.mkdir(exist_ok=args.resume)
@@ -361,7 +393,7 @@ def main() -> int:
                     )
                 if PERFORMANCE_DIR.exists():
                     shutil.rmtree(PERFORMANCE_DIR)
-                shutil.copy2(config_source, CONFIG_PATH)
+                CONFIG_PATH.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
                 env = os.environ.copy()
                 env.update({
                     "AP4FED_EXPERIMENT_ID": args.experiment_id,
@@ -380,7 +412,7 @@ def main() -> int:
                     run_command(command, env, log_path)
                 finally:
                     run_command(["docker", "compose", "-f", str(compose), "down"], env, log_path)
-                copy_run_outputs(run_dir, config_source, log_path)
+                copy_run_outputs(run_dir, config, log_path)
                 log_path.unlink()
                 summaries.append({"run_id": run_id, **validate_run(run_dir, args.experiment_id, run_id, config)})
             write_average(modality_dir, summaries)
