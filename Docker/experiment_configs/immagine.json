@@ -3,7 +3,7 @@
   "rounds": 10,
   "clients": 5,
   "clients_per_round": 5,
-  "adaptation": "voting",
+  "adaptation": "debate",
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
   "llm_settings": {
     "max_output_tokens": 20000,
