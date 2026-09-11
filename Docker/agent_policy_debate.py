@@ -44,6 +44,7 @@ class DebateAgentPolicyMixin:
         for turn in range(1, N_TURNS + 1):
             agent_decisions: List[Dict] = []
             agent_rationales: List[str] = []
+            agent_valid_outputs: List[bool] = []
 
             for i, t in enumerate(temps, start=1):
                 try:
@@ -80,12 +81,13 @@ class DebateAgentPolicyMixin:
                         require_decision_json=True,
                     )
                     raw = response.get("content", "")
-                    d_i, r_i, _ = _sa_parse_output(raw)
+                    d_i, r_i, valid_i = _sa_parse_output(raw)
 
                     d_i = d_i or {}
                     r_i = (r_i or "").strip()
                     agent_decisions.append(d_i)
                     agent_rationales.append(r_i)
+                    agent_valid_outputs.append(bool(valid_i))
 
                     prev_cs = ap_prev.get("client_selector", "OFF")
                     prev_mc = ap_prev.get("message_compressor", "OFF")
@@ -114,19 +116,34 @@ class DebateAgentPolicyMixin:
                 except Exception as e:
                     agent_decisions.append({})
                     agent_rationales.append("")
+                    agent_valid_outputs.append(False)
                     logs.append(f"[Debate][Turn {turn}] Agent {i} ERROR: {e!r}")
                     logs.append("")
 
             def _onoff(d: Dict, key: str) -> str:
                 return (d.get(key, "OFF") or "OFF").upper()
 
+            def _valid_decision(d: Dict) -> bool:
+                return all((d.get(key) or "").upper() in ("ON", "OFF") for key in (
+                    "client_selector",
+                    "message_compressor",
+                    "heterogeneous_data_handler",
+                ))
+
+            valid_decisions = (
+                len(agent_decisions) == len(temps)
+                and len(agent_valid_outputs) == len(temps)
+                and all(agent_valid_outputs)
+                and all(_valid_decision(d) for d in agent_decisions)
+            )
             cs_vals = [_onoff(d, "client_selector") for d in agent_decisions]
             mc_vals = [_onoff(d, "message_compressor") for d in agent_decisions]
             hh_vals = [_onoff(d, "heterogeneous_data_handler") for d in agent_decisions]
 
             # --- Unanimous consensus: all 3 agents must agree on all 3 patterns ---
             unanimous = (
-                len(set(cs_vals)) == 1
+                valid_decisions
+                and len(set(cs_vals)) == 1
                 and len(set(mc_vals)) == 1
                 and len(set(hh_vals)) == 1
             )
@@ -138,10 +155,17 @@ class DebateAgentPolicyMixin:
                 consensus_reached = True
                 break
             else:
-                logs.append(
-                    f"[Debate][Turn {turn}] No unanimous consensus: "
-                    f"CS={cs_vals}; MC={mc_vals}; HDH={hh_vals}. Continuing debate."
-                )
+                if valid_decisions:
+                    logs.append(
+                        f"[Debate][Turn {turn}] No unanimous consensus: "
+                        f"CS={cs_vals}; MC={mc_vals}; HDH={hh_vals}. Continuing debate."
+                    )
+                else:
+                    logs.append(
+                        f"[Debate][Turn {turn}] Invalid or incomplete agent decision detected; "
+                        f"valid_outputs={agent_valid_outputs}. "
+                        "Consensus cannot be reached on this turn. Continuing debate."
+                    )
 
         if consensus_reached:
             cs_final = _onoff(final_decisions_last_turn[0], "client_selector")
