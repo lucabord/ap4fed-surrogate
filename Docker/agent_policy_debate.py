@@ -260,72 +260,8 @@ class DebateAgentPolicyMixin:
 
             return new_cfg, logs
 
-        if any(flag for flag in (last_cs_consensus, last_mc_consensus, last_hh_consensus)):
-            prev_cs_enabled = bool(
-                base_config.get("patterns", {}).get("client_selector", {}).get("enabled")
-            )
-            prev_mc_enabled = bool(
-                base_config.get("patterns", {}).get("message_compressor", {}).get("enabled")
-            )
-            prev_hh_enabled = bool(
-                base_config.get("patterns", {}).get("heterogeneous_data_handler", {}).get("enabled")
-            )
-
-            cs_final = last_cs_majority if last_cs_consensus and last_cs_majority is not None else ("ON" if prev_cs_enabled else "OFF")
-            mc_final = last_mc_majority if last_mc_consensus and last_mc_majority is not None else ("ON" if prev_mc_enabled else "OFF")
-            hh_final = last_hh_majority if last_hh_consensus and last_hh_majority is not None else ("ON" if prev_hh_enabled else "OFF")
-
-            sel_val = None
-            if cs_final == "ON":
-                vals: List[int] = []
-                for d in final_decisions_last_turn:
-                    try:
-                        if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
-                            vals.append(int(d["selection_value"]))
-                    except Exception:
-                        pass
-                fallback_sel = max(set(vals), key=vals.count) if vals else base_config.get("patterns", {}).get("client_selector", {}).get("params", {}).get("selection_value", 2)
-                sel_val = self._fix_selection_value(fallback_sel, base_config)
-                if sel_val is None:
-                    cs_final = "OFF"
-                    logs.append("[Debate] Partial-majority CS decision rejected because no safe selection_value exists for the current CPU distribution.")
-
-            new_cfg = copy.deepcopy(base_config)
-            pats = new_cfg.setdefault("patterns", {})
-            pats.setdefault("client_selector", {})
-            pats.setdefault("message_compressor", {})
-            pats.setdefault("heterogeneous_data_handler", {})
-            pats["client_selector"]["enabled"] = (cs_final == "ON")
-            pats["message_compressor"]["enabled"] = (mc_final == "ON")
-            pats["heterogeneous_data_handler"]["enabled"] = (hh_final == "ON")
-
-            if cs_final == "ON" and sel_val is not None:
-                base_params = (
-                    base_config
-                    .get("patterns", {})
-                    .get("client_selector", {})
-                    .get("params", {})
-                )
-                pats["client_selector"]["params"] = {
-                    "selection_strategy": base_params.get("selection_strategy", "Resource-Based"),
-                    "selection_criteria": base_params.get("selection_criteria", "CPU"),
-                    "selection_value": sel_val,
-                }
-
-            logs.append(
-                f"[Debate] No unanimous consensus after {N_TURNS} turns, falling back to per-dimension majorities. "
-                f"Final decision: CS={cs_final}; MC={mc_final}; HDH={hh_final}."
-            )
-            self.update_json(new_cfg)
-            self.update_config(new_cfg)
-
-            if str(os.environ.get("AGENT_LOG_TO_FILE", "0")).lower() in ("1", "true", "yes"):
-                _append_agent_log(logs)
-
-            return new_cfg, logs
-
         logs.append(
-            f"[Debate] No unanimous consensus and no per-dimension majorities after {N_TURNS} turns. "
+            f"[Debate] No unanimous consensus after {N_TURNS} turns. "
             "Keeping previous architectural pattern configuration."
         )
         self.update_json(base_config)
