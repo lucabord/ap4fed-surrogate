@@ -41,9 +41,6 @@ class DebateAgentPolicyMixin:
         final_decisions_last_turn: List[Dict] = []
         debate_history_lines: List[str] = []
 
-        last_cs_consensus = last_mc_consensus = last_hh_consensus = False
-        last_cs_majority = last_mc_majority = last_hh_majority = None
-
         for turn in range(1, N_TURNS + 1):
             agent_decisions: List[Dict] = []
             agent_rationales: List[str] = []
@@ -134,30 +131,10 @@ class DebateAgentPolicyMixin:
                 and len(set(hh_vals)) == 1
             )
 
-            # Per-dimension majority (used only as fallback after N_TURNS)
-            def _majority(vals: List[str]):
-                on_count = vals.count("ON")
-                off_count = vals.count("OFF")
-                if on_count > off_count:
-                    return True, "ON"
-                if off_count > on_count:
-                    return True, "OFF"
-                return False, None
-
-            cs_maj_ok, cs_majority = _majority(cs_vals)
-            mc_maj_ok, mc_majority = _majority(mc_vals)
-            hh_maj_ok, hh_majority = _majority(hh_vals)
-
             final_decisions_last_turn = agent_decisions
-            last_cs_consensus, last_mc_consensus, last_hh_consensus = cs_maj_ok, mc_maj_ok, hh_maj_ok
-            last_cs_majority, last_mc_majority, last_hh_majority = cs_majority, mc_majority, hh_majority
 
             if unanimous:
                 # Store the unanimous values directly
-                last_cs_majority = cs_vals[0]
-                last_mc_majority = mc_vals[0]
-                last_hh_majority = hh_vals[0]
-                last_cs_consensus = last_mc_consensus = last_hh_consensus = True
                 consensus_reached = True
                 break
             else:
@@ -167,53 +144,20 @@ class DebateAgentPolicyMixin:
                 )
 
         if consensus_reached:
-            prev_cs_enabled = bool(
-                base_config.get("patterns", {}).get("client_selector", {}).get("enabled")
-            )
-            prev_mc_enabled = bool(
-                base_config.get("patterns", {}).get("message_compressor", {}).get("enabled")
-            )
-            prev_hh_enabled = bool(
-                base_config.get("patterns", {}).get("heterogeneous_data_handler", {}).get("enabled")
-            )
-
-            if last_cs_consensus and last_cs_majority is not None:
-                cs_final = last_cs_majority
-            else:
-                cs_final = "ON" if prev_cs_enabled else "OFF"
-
-            if last_mc_consensus and last_mc_majority is not None:
-                mc_final = last_mc_majority
-            else:
-                mc_final = "ON" if prev_mc_enabled else "OFF"
-
-            if last_hh_consensus and last_hh_majority is not None:
-                hh_final = last_hh_majority
-            else:
-                hh_final = "ON" if prev_hh_enabled else "OFF"
+            cs_final = _onoff(final_decisions_last_turn[0], "client_selector")
+            mc_final = _onoff(final_decisions_last_turn[0], "message_compressor")
+            hh_final = _onoff(final_decisions_last_turn[0], "heterogeneous_data_handler")
 
             sel_val = None
             if cs_final == "ON":
-                if last_cs_consensus and last_cs_majority == "ON":
-                    vals: List[int] = []
-                    for d in agent_decisions:
-                        try:
-                            if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
-                                vals.append(int(d["selection_value"]))
-                        except Exception:
-                            pass
-                    sel_val = max(set(vals), key=vals.count) if vals else 3
-                else:
+                vals: List[int] = []
+                for d in final_decisions_last_turn:
                     try:
-                        sel_val = int(
-                            base_config
-                            .get("patterns", {})
-                            .get("client_selector", {})
-                            .get("params", {})
-                            .get("selection_value", 3)
-                        )
+                        if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
+                            vals.append(int(d["selection_value"]))
                     except Exception:
-                        sel_val = 3
+                        pass
+                sel_val = max(set(vals), key=vals.count) if vals else 3
 
                 sel_val = self._fix_selection_value(sel_val, base_config)
                 if sel_val is None:
