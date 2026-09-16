@@ -41,9 +41,6 @@ class DebateAgentPolicyMixin:
         final_decisions_last_turn: List[Dict] = []
         debate_history_lines: List[str] = []
 
-        last_cs_consensus = last_mc_consensus = last_hh_consensus = False
-        last_cs_majority = last_mc_majority = last_hh_majority = None
-
         for turn in range(1, N_TURNS + 1):
             agent_decisions: List[Dict] = []
             agent_rationales: List[str] = []
@@ -127,80 +124,45 @@ class DebateAgentPolicyMixin:
             mc_vals = [_onoff(d, "message_compressor") for d in agent_decisions]
             hh_vals = [_onoff(d, "heterogeneous_data_handler") for d in agent_decisions]
 
-            def _majority(vals: List[str]):
-                on_count = vals.count("ON")
-                off_count = vals.count("OFF")
-                if on_count > off_count:
-                    return True, "ON"
-                if off_count > on_count:
-                    return True, "OFF"
-                return False, None
-
-            cs_consensus, cs_majority = _majority(cs_vals)
-            mc_consensus, mc_majority = _majority(mc_vals)
-            hh_consensus, hh_majority = _majority(hh_vals)
+            # --- Unanimous consensus: all 3 agents must agree on all 3 patterns ---
+            unanimous = (
+                len(set(cs_vals)) == 1
+                and len(set(mc_vals)) == 1
+                and len(set(hh_vals)) == 1
+            )
 
             final_decisions_last_turn = agent_decisions
-            last_cs_consensus, last_mc_consensus, last_hh_consensus = cs_consensus, mc_consensus, hh_consensus
-            last_cs_majority, last_mc_majority, last_hh_majority = cs_majority, mc_majority, hh_majority
 
-            if cs_consensus and mc_consensus and hh_consensus:
+            if unanimous:
+                # Store the unanimous values directly
                 consensus_reached = True
                 break
+            else:
+                logs.append(
+                    f"[Debate][Turn {turn}] No unanimous consensus: "
+                    f"CS={cs_vals}; MC={mc_vals}; HDH={hh_vals}. Continuing debate."
+                )
 
         if consensus_reached:
-            prev_cs_enabled = bool(
-                base_config.get("patterns", {}).get("client_selector", {}).get("enabled")
-            )
-            prev_mc_enabled = bool(
-                base_config.get("patterns", {}).get("message_compressor", {}).get("enabled")
-            )
-            prev_hh_enabled = bool(
-                base_config.get("patterns", {}).get("heterogeneous_data_handler", {}).get("enabled")
-            )
-
-            if last_cs_consensus and last_cs_majority is not None:
-                cs_final = last_cs_majority
-            else:
-                cs_final = "ON" if prev_cs_enabled else "OFF"
-
-            if last_mc_consensus and last_mc_majority is not None:
-                mc_final = last_mc_majority
-            else:
-                mc_final = "ON" if prev_mc_enabled else "OFF"
-
-            if last_hh_consensus and last_hh_majority is not None:
-                hh_final = last_hh_majority
-            else:
-                hh_final = "ON" if prev_hh_enabled else "OFF"
+            cs_final = _onoff(final_decisions_last_turn[0], "client_selector")
+            mc_final = _onoff(final_decisions_last_turn[0], "message_compressor")
+            hh_final = _onoff(final_decisions_last_turn[0], "heterogeneous_data_handler")
 
             sel_val = None
             if cs_final == "ON":
-                if last_cs_consensus and last_cs_majority == "ON":
-                    vals: List[int] = []
-                    for d in agent_decisions:
-                        try:
-                            if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
-                                vals.append(int(d["selection_value"]))
-                        except Exception:
-                            pass
-                    sel_val = max(set(vals), key=vals.count) if vals else 3
-                else:
+                vals: List[int] = []
+                for d in final_decisions_last_turn:
                     try:
-                        sel_val = int(
-                            base_config
-                            .get("patterns", {})
-                            .get("client_selector", {})
-                            .get("params", {})
-                            .get("selection_value", 3)
-                        )
+                        if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
+                            vals.append(int(d["selection_value"]))
                     except Exception:
-                        sel_val = 3
+                        pass
+                sel_val = max(set(vals), key=vals.count) if vals else 3
 
                 sel_val = self._fix_selection_value(sel_val, base_config)
                 if sel_val is None:
                     cs_final = "OFF"
-                    logs.append("[Debate] CS majority reached ON, but no safe selection_value exists for the current CPU distribution. CS kept OFF.")
+                    logs.append("[Debate] CS unanimous ON, but no safe selection_value exists for the current CPU distribution. CS kept OFF.")
 
 
             new_cfg = copy.deepcopy(base_config)
@@ -230,74 +192,10 @@ class DebateAgentPolicyMixin:
                 }
 
             logs.append(
-                f"[Debate] Consensus reached at turn {turn}/{N_TURNS}. "
+                f"[Debate] Unanimous consensus reached at turn {turn}/{N_TURNS}. "
                 f"Final decision: CS={cs_final}; MC={mc_final}; HDH={hh_final}."
             )
 
-            self.update_json(new_cfg)
-            self.update_config(new_cfg)
-
-            if str(os.environ.get("AGENT_LOG_TO_FILE", "0")).lower() in ("1", "true", "yes"):
-                _append_agent_log(logs)
-
-            return new_cfg, logs
-
-        if any(flag for flag in (last_cs_consensus, last_mc_consensus, last_hh_consensus)):
-            prev_cs_enabled = bool(
-                base_config.get("patterns", {}).get("client_selector", {}).get("enabled")
-            )
-            prev_mc_enabled = bool(
-                base_config.get("patterns", {}).get("message_compressor", {}).get("enabled")
-            )
-            prev_hh_enabled = bool(
-                base_config.get("patterns", {}).get("heterogeneous_data_handler", {}).get("enabled")
-            )
-
-            cs_final = last_cs_majority if last_cs_consensus and last_cs_majority is not None else ("ON" if prev_cs_enabled else "OFF")
-            mc_final = last_mc_majority if last_mc_consensus and last_mc_majority is not None else ("ON" if prev_mc_enabled else "OFF")
-            hh_final = last_hh_majority if last_hh_consensus and last_hh_majority is not None else ("ON" if prev_hh_enabled else "OFF")
-
-            sel_val = None
-            if cs_final == "ON":
-                vals: List[int] = []
-                for d in final_decisions_last_turn:
-                    try:
-                        if (d.get("client_selector") or "").upper() == "ON" and "selection_value" in d:
-                            vals.append(int(d["selection_value"]))
-                    except Exception:
-                        pass
-                fallback_sel = max(set(vals), key=vals.count) if vals else base_config.get("patterns", {}).get("client_selector", {}).get("params", {}).get("selection_value", 2)
-                sel_val = self._fix_selection_value(fallback_sel, base_config)
-                if sel_val is None:
-                    cs_final = "OFF"
-                    logs.append("[Debate] Partial-majority CS decision rejected because no safe selection_value exists for the current CPU distribution.")
-
-            new_cfg = copy.deepcopy(base_config)
-            pats = new_cfg.setdefault("patterns", {})
-            pats.setdefault("client_selector", {})
-            pats.setdefault("message_compressor", {})
-            pats.setdefault("heterogeneous_data_handler", {})
-            pats["client_selector"]["enabled"] = (cs_final == "ON")
-            pats["message_compressor"]["enabled"] = (mc_final == "ON")
-            pats["heterogeneous_data_handler"]["enabled"] = (hh_final == "ON")
-
-            if cs_final == "ON" and sel_val is not None:
-                base_params = (
-                    base_config
-                    .get("patterns", {})
-                    .get("client_selector", {})
-                    .get("params", {})
-                )
-                pats["client_selector"]["params"] = {
-                    "selection_strategy": base_params.get("selection_strategy", "Resource-Based"),
-                    "selection_criteria": base_params.get("selection_criteria", "CPU"),
-                    "selection_value": sel_val,
-                }
-
-            logs.append(
-                f"[Debate] No full consensus after {N_TURNS} turns, but applying available strict majorities. "
-                f"Final decision: CS={cs_final}; MC={mc_final}; HDH={hh_final}."
-            )
             self.update_json(new_cfg)
             self.update_config(new_cfg)
 
@@ -307,7 +205,7 @@ class DebateAgentPolicyMixin:
             return new_cfg, logs
 
         logs.append(
-            f"[Debate] No consensus after {N_TURNS} turns. "
+            f"[Debate] No unanimous consensus after {N_TURNS} turns. "
             "Keeping previous architectural pattern configuration."
         )
         self.update_json(base_config)
