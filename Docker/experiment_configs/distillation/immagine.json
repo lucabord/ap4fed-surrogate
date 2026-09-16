@@ -4,7 +4,7 @@
   "clients": 5,
   "clients_per_round": 5,
   "adaptation": "distillation",
-  "distillation_fallback": "debate",
+  "distillation_fallback": "role",
   "distillation_teacher_rounds": 3,
   "distillation_uncertainty_low": 0.4,
   "distillation_uncertainty_high": 0.6,

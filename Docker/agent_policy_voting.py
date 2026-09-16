@@ -78,6 +78,14 @@ class VotingAgentPolicyMixin:
         maj_cs  = "ON" if _vote("client_selector") >= 2 else "OFF"
         maj_mc  = "ON" if _vote("message_compressor") >= 2 else "OFF"
         maj_hdh = "ON" if _vote("heterogeneous_data_handler") >= 2 else "OFF"
+        vote_probabilities = {
+            pattern: _vote(pattern) / max(1, len(agent_decisions))
+            for pattern in ("client_selector", "message_compressor", "heterogeneous_data_handler")
+        }
+        vote_confidences = {
+            pattern: max(probability, 1.0 - probability)
+            for pattern, probability in vote_probabilities.items()
+        }
 
         logs.append(f"[Coordinator] Majority: CS: ·→{maj_cs} • MC: ·→{maj_mc} • HDH: ·→{maj_hdh}")
         logs.append("")
@@ -166,6 +174,13 @@ class VotingAgentPolicyMixin:
                     "selection_criteria": criteria,
                     "selection_value": sel_val,
                 }
+        self._last_distillation_teacher_signal = {
+            "strategy": "voting",
+            "status": "majority",
+            "probabilities": vote_probabilities,
+            "confidences": vote_confidences,
+            "skip_training": False,
+        }
         self.update_json(new_cfg)
         self.update_config(new_cfg)
 

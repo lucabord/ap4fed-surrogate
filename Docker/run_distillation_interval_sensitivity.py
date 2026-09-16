@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Run the two missing stage-1 distillation sensitivity campaigns in sequence.
+"""Run the stage-1 distillation interval/fallback sensitivity campaigns.
 
-The existing [0.40, 0.60], K=3 campaign is the reference and is intentionally
-not repeated. Full effective configurations are generated from the audited
-distillation templates in a temporary directory; every archived run still
-receives its complete ``config.json`` through ``experiment_pipeline.py``.
+Full effective configurations are generated from the audited distillation
+templates in a temporary directory; every archived run still receives its
+complete ``config.json`` through ``experiment_pipeline.py``.
 """
 
 from __future__ import annotations
@@ -43,8 +42,8 @@ CONFIG_OVERRIDE_FIELDS = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run [0.45, 0.55] and [0.35, 0.65] distillation campaigns "
-            "sequentially; the existing [0.40, 0.60] campaign is not repeated."
+            "Run [0.45, 0.55], [0.40, 0.60], and [0.35, 0.65] "
+            "distillation campaigns for the selected fallback policies."
         )
     )
     parser.add_argument(
@@ -63,15 +62,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-config-dir", type=Path, default=DEFAULT_BASE_CONFIG_DIR)
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     parser.add_argument(
+        "--experiment-group",
+        default="EXP_DISTILLATION",
+        help=(
+            "Top-level folder under results_repo/experiments where fallback-specific "
+            "distillation campaigns are stored"
+        ),
+    )
+    parser.add_argument(
+        "--fallbacks",
+        nargs="+",
+        choices=("voting", "debate", "role"),
+        default=("voting", "debate", "role"),
+        help="Distillation fallback policies to run for every uncertainty interval",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
-        help="Validate completed runs and continue both campaigns from missing runs",
+        help="Validate completed runs and continue campaigns from missing runs",
     )
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Generate and validate both configurations without starting Docker",
+        help="Generate and validate configurations without starting Docker",
     )
     return parser.parse_args()
 
@@ -86,13 +100,17 @@ def validate_plan(plan: dict) -> None:
     campaigns = plan.get("campaigns")
     if not isinstance(fixed, dict):
         raise ValueError("Sensitivity plan must contain fixed_parameters")
-    if not isinstance(campaigns, list) or len(campaigns) != 2:
-        raise ValueError("Sensitivity plan must contain exactly two campaigns")
+    if not isinstance(campaigns, list) or len(campaigns) != 3:
+        raise ValueError("Sensitivity plan must contain exactly three campaigns")
     unknown_fixed = set(fixed) - CONFIG_OVERRIDE_FIELDS
     if unknown_fixed:
         raise ValueError(f"Unsupported fixed parameters: {sorted(unknown_fixed)}")
     if fixed.get("adaptation") != "distillation":
         raise ValueError("Sensitivity plan must use adaptation=distillation")
+    if "distillation_fallback" in fixed:
+        fallback = str(fixed["distillation_fallback"]).strip().lower()
+        if fallback not in {"voting", "debate", "role"}:
+            raise ValueError(f"Invalid fixed distillation_fallback={fallback!r}")
     if int(fixed.get("distillation_teacher_rounds", 0)) != 3:
         raise ValueError("Interval sensitivity must keep teacher_rounds=3")
 
@@ -118,9 +136,9 @@ def validate_plan(plan: dict) -> None:
         if not math.isclose(low + high, 1.0, abs_tol=1e-12):
             raise ValueError(f"Uncertainty interval [{low}, {high}] is not symmetric around 0.5")
         intervals.add((low, high))
-    if intervals != {(0.45, 0.55), (0.35, 0.65)}:
+    if intervals != {(0.45, 0.55), (0.4, 0.6), (0.35, 0.65)}:
         raise ValueError(
-            "Stage-1 plan must contain exactly [0.45, 0.55] and [0.35, 0.65]"
+            "Stage-1 plan must contain exactly [0.45, 0.55], [0.40, 0.60], and [0.35, 0.65]"
         )
 
 
@@ -130,6 +148,7 @@ def materialize_campaign_configs(
     modalities: tuple[str, ...] | list[str],
     fixed_parameters: dict,
     campaign: dict,
+    fallback: str,
 ) -> None:
     target_config_dir.mkdir(parents=True, exist_ok=False)
     campaign_overrides = {
@@ -142,6 +161,7 @@ def materialize_campaign_configs(
         config = copy.deepcopy(load_json(source))
         config.update(fixed_parameters)
         config.update(campaign_overrides)
+        config["distillation_fallback"] = fallback
         destination = target_config_dir / f"{modality}.json"
         destination.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
@@ -156,6 +176,7 @@ def build_pipeline_command(
     resume: bool = False,
     skip_build: bool = False,
     dry_run: bool = False,
+    fallback: str = "role",
 ) -> list[str]:
     command = [
         sys.executable,
@@ -170,7 +191,7 @@ def build_pipeline_command(
         "--modalities",
         *modalities,
         "--distillation-fallback",
-        "debate",
+        fallback,
     ]
     if resume:
         command.append("--resume")
@@ -189,51 +210,53 @@ def main() -> int:
     validate_plan(plan)
     results_repo = args.results_repo.resolve()
     base_config_dir = args.base_config_dir.resolve()
-
-    reference = plan.get("reference_campaign", {})
-    print(
-        "Reference kept (not rerun): "
-        f"{reference.get('experiment_id', 'unknown')} "
-        f"[{reference.get('distillation_uncertainty_low')}, "
-        f"{reference.get('distillation_uncertainty_high')}], K=3",
-        flush=True,
-    )
+    experiment_group = str(args.experiment_group).strip().strip("/")
+    if not experiment_group:
+        raise ValueError("--experiment-group must be non-empty")
 
     with tempfile.TemporaryDirectory(prefix="ap4fed-distillation-sensitivity-") as temp:
         temp_root = Path(temp)
-        for position, campaign in enumerate(plan["campaigns"], start=1):
-            experiment_id = str(campaign["experiment_id"])
-            config_dir = temp_root / experiment_id
-            materialize_campaign_configs(
-                base_config_dir,
-                config_dir,
-                list(args.modalities),
-                plan["fixed_parameters"],
-                campaign,
-            )
+        fallbacks = [str(fallback).strip().lower() for fallback in args.fallbacks]
+        total_campaigns = len(plan["campaigns"]) * len(fallbacks)
+        position = 0
+        for campaign in plan["campaigns"]:
+            base_experiment_id = str(campaign["experiment_id"])
             low = campaign["distillation_uncertainty_low"]
             high = campaign["distillation_uncertainty_high"]
-            print(
-                f"\n[{position}/{len(plan['campaigns'])}] {experiment_id}: "
-                f"uncertainty=[{low}, {high}], K=3",
-                flush=True,
-            )
-            command = build_pipeline_command(
-                experiment_id,
-                results_repo,
-                config_dir,
-                args.runs,
-                list(args.modalities),
-                resume=args.resume,
-                skip_build=args.skip_build,
-                dry_run=args.dry_run,
-            )
-            print(f"$ {shlex.join(command)}", flush=True)
-            subprocess.run(command, cwd=PROJECT_ROOT, check=True)
-            print(f"Completed: {experiment_id}", flush=True)
+            for fallback in fallbacks:
+                position += 1
+                experiment_id = f"{experiment_group}/{fallback}/{base_experiment_id}_{fallback.upper()}"
+                config_dir = temp_root / experiment_id
+                materialize_campaign_configs(
+                    base_config_dir,
+                    config_dir,
+                    list(args.modalities),
+                    plan["fixed_parameters"],
+                    campaign,
+                    fallback,
+                )
+                print(
+                    f"\n[{position}/{total_campaigns}] {experiment_id}: "
+                    f"uncertainty=[{low}, {high}], K=3, fallback={fallback}",
+                    flush=True,
+                )
+                command = build_pipeline_command(
+                    experiment_id,
+                    results_repo,
+                    config_dir,
+                    args.runs,
+                    list(args.modalities),
+                    resume=args.resume,
+                    skip_build=args.skip_build,
+                    dry_run=args.dry_run,
+                    fallback=fallback,
+                )
+                print(f"$ {shlex.join(command)}", flush=True)
+                subprocess.run(command, cwd=PROJECT_ROOT, check=True)
+                print(f"Completed: {experiment_id}", flush=True)
 
     action = "validated" if args.dry_run else "completed"
-    print(f"\nBoth missing interval campaigns {action} successfully.", flush=True)
+    print(f"\nAll interval sensitivity campaigns {action} successfully.", flush=True)
     return 0
 
 

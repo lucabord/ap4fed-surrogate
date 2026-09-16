@@ -89,6 +89,7 @@ class Harness(DistillationAgentPolicyMixin):
         self._distillation_surrogate = ProgressiveLogisticDistiller(teacher_rounds=3)
         self.csv_rows = []
         self.fallback_calls = 0
+        self.debate_skip_training = False
 
     def _read_previous_ap_state(self):
         return {pattern: "OFF" for pattern in PATTERNS}
@@ -97,24 +98,64 @@ class Harness(DistillationAgentPolicyMixin):
         self.fallback_calls += 1
         config = _base_config()
         config["patterns"]["message_compressor"]["enabled"] = True
-        if fallback_strategy == "debate":
-            self._last_debate_agent_decisions = [
-                {
-                    "client_selector": "OFF",
-                    "message_compressor": "OFF",
-                    "heterogeneous_data_handler": "OFF",
+        if fallback_strategy == "voting":
+            self._last_distillation_teacher_signal = {
+                "strategy": "voting",
+                "status": "majority",
+                "probabilities": {
+                    "client_selector": 0.0,
+                    "message_compressor": 2 / 3,
+                    "heterogeneous_data_handler": 0.0,
                 },
-                {
-                    "client_selector": "OFF",
-                    "message_compressor": "ON",
-                    "heterogeneous_data_handler": "OFF",
+                "confidences": {
+                    "client_selector": 1.0,
+                    "message_compressor": 2 / 3,
+                    "heterogeneous_data_handler": 1.0,
                 },
-                {
-                    "client_selector": "OFF",
-                    "message_compressor": "ON",
-                    "heterogeneous_data_handler": "OFF",
+                "skip_training": False,
+            }
+        elif fallback_strategy == "role":
+            self._last_distillation_teacher_signal = {
+                "strategy": "role",
+                "status": "specialist_merge",
+                "probabilities": {
+                    "client_selector": 0.0,
+                    "message_compressor": 1.0,
+                    "heterogeneous_data_handler": 0.0,
                 },
-            ]
+                "confidences": {
+                    "client_selector": 0.91,
+                    "message_compressor": 0.72,
+                    "heterogeneous_data_handler": 0.83,
+                },
+                "skip_training": False,
+            }
+        elif fallback_strategy == "debate" and self.debate_skip_training:
+            config = _base_config()
+            self._last_distillation_teacher_signal = {
+                "strategy": "debate",
+                "status": "no_unanimous_consensus",
+                "probabilities": {},
+                "confidences": {},
+                "skip_training": True,
+            }
+        elif fallback_strategy == "debate":
+            self._last_distillation_teacher_signal = {
+                "strategy": "debate",
+                "status": "unanimous",
+                "consensus_turn": 2,
+                "probabilities": {
+                    "client_selector": 0.0,
+                    "message_compressor": 1.0,
+                    "heterogeneous_data_handler": 0.0,
+                },
+                "confidences": {
+                    "client_selector": 0.8,
+                    "message_compressor": 0.8,
+                    "heterogeneous_data_handler": 0.8,
+                },
+                "skip_training": False,
+            }
         return config, ["[Fallback] voting"]
 
     def _fix_selection_value(self, value, config=None):
@@ -151,18 +192,61 @@ def test_uncertain_probability_triggers_one_valid_llm_fallback(monkeypatch):
     assert "[Decision Source] LLM_FALLBACK" in logs
 
 
-def test_debate_fallback_trains_on_vote_array_and_logs_soft_target():
+def test_debate_fallback_trains_on_final_applied_decision_only():
     harness = Harness()
     harness.default_config["distillation_fallback"] = "debate"
 
     harness._decide_distillation(_base_config(), 1)
 
     example = harness._distillation_surrogate.examples[0]
-    assert example.teacher_votes["client_selector"] == (0, 0, 0)
-    assert example.teacher_votes["message_compressor"] == (0, 1, 1)
-    assert example.teacher_votes["heterogeneous_data_handler"] == (0, 0, 0)
-    assert harness.csv_rows[0]["teacher_votes_mc"] == "0,1,1"
-    assert harness.csv_rows[0]["teacher_prob_mc_on"] == 2 / 3
+    assert example.teacher_votes["client_selector"] == (0,)
+    assert example.teacher_votes["message_compressor"] == (1,)
+    assert example.teacher_votes["heterogeneous_data_handler"] == (0,)
+    assert harness.csv_rows[0]["teacher_votes_mc"] == "1"
+    assert harness.csv_rows[0]["teacher_prob_mc_on"] == 1.0
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.8
+    assert harness.csv_rows[0]["teacher_signal_status"] == "unanimous"
+    assert harness.csv_rows[0]["teacher_signal_consensus_turn"] == 2
+
+
+def test_voting_fallback_uses_majority_share_as_teacher_confidence():
+    harness = Harness()
+    harness.default_config["distillation_fallback"] = "voting"
+
+    harness._decide_distillation(_base_config(), 1)
+
+    example = harness._distillation_surrogate.examples[0]
+    assert example.teacher_confidences["message_compressor"] == 2 / 3
+    assert example.teacher_probabilities["message_compressor"] == 2 / 3
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 2 / 3
+    assert harness.csv_rows[0]["teacher_signal_status"] == "majority"
+
+
+def test_role_fallback_uses_specialist_reported_confidence():
+    harness = Harness()
+    harness.default_config["distillation_fallback"] = "role"
+
+    harness._decide_distillation(_base_config(), 1)
+
+    example = harness._distillation_surrogate.examples[0]
+    assert example.teacher_confidences["client_selector"] == 0.91
+    assert example.teacher_confidences["message_compressor"] == 0.72
+    assert example.teacher_confidences["heterogeneous_data_handler"] == 0.83
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.72
+    assert harness.csv_rows[0]["teacher_signal_status"] == "specialist_merge"
+
+
+def test_debate_no_consensus_fallback_does_not_train():
+    harness = Harness()
+    harness.default_config["distillation_fallback"] = "debate"
+    harness.debate_skip_training = True
+
+    harness._decide_distillation(_base_config(), 1)
+
+    assert harness._distillation_surrogate.training_example_count == 0
+    assert harness.csv_rows[0]["training_example_added"] == "false"
+    assert harness.csv_rows[0]["teacher_signal_skip_training"] == "true"
+    assert harness.csv_rows[0]["teacher_signal_status"] == "no_unanimous_consensus"
 
 
 def test_confident_prediction_uses_surrogate_without_training(monkeypatch):

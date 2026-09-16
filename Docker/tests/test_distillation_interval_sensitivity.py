@@ -25,7 +25,7 @@ def test_checked_in_stage_one_plan_is_valid():
             campaign["distillation_uncertainty_high"],
         )
         for campaign in plan["campaigns"]
-    ] == [(0.45, 0.55), (0.35, 0.65)]
+    ] == [(0.45, 0.55), (0.4, 0.6), (0.35, 0.65)]
 
 
 def test_materialized_configs_only_change_distillation_sensitivity_fields(tmp_path):
@@ -39,6 +39,7 @@ def test_materialized_configs_only_change_distillation_sensitivity_fields(tmp_pa
         ["testo", "immagine"],
         plan["fixed_parameters"],
         campaign,
+        "debate",
     )
 
     for modality in ("testo", "immagine"):
@@ -49,6 +50,7 @@ def test_materialized_configs_only_change_distillation_sensitivity_fields(tmp_pa
         assert generated["distillation_uncertainty_low"] == 0.45
         assert generated["distillation_uncertainty_high"] == 0.55
         assert generated["distillation_teacher_rounds"] == 3
+        assert generated["distillation_fallback"] == "debate"
         assert generated["distillation_regularization_c"] == 0.1
         assert generated["distillation_min_votes_per_class"] == 2
         for key in set(base) - sensitivity.CONFIG_OVERRIDE_FIELDS:
@@ -72,10 +74,11 @@ def test_pipeline_command_contains_sequential_campaign_options(tmp_path):
         ["testo", "immagine"],
         resume=True,
         dry_run=True,
+        fallback="voting",
     )
 
     assert command[2] == "EXP_TEST"
     assert command[command.index("--runs") + 1] == "10"
-    assert command[command.index("--distillation-fallback") + 1] == "debate"
+    assert command[command.index("--distillation-fallback") + 1] == "voting"
     assert "--resume" in command
     assert "--dry-run" in command

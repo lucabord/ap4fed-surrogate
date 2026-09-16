@@ -104,6 +104,7 @@ def _write_distillation_decisions(run_dir, surrogate_rounds=()):
             "state_valid": "true",
             "training_examples_before": before,
             "training_examples_after": training_examples,
+            "training_example_added": str(source == "LLM_FALLBACK").lower(),
             "models_ready": str(source == "SURROGATE").lower(),
             "distillation_teacher_rounds": 3,
             "uncertainty_low": 0.4,
@@ -115,6 +116,14 @@ def _write_distillation_decisions(run_dir, surrogate_rounds=()):
             "decision_cs": "OFF",
             "decision_mc": "ON",
             "decision_hdh": "OFF",
+            "teacher_prob_cs_on": 0.0 if source == "LLM_FALLBACK" else "",
+            "teacher_prob_mc_on": 1.0 if source == "LLM_FALLBACK" else "",
+            "teacher_prob_hdh_on": 0.0 if source == "LLM_FALLBACK" else "",
+            "teacher_confidence_cs": 1.0 if source == "LLM_FALLBACK" else "",
+            "teacher_confidence_mc": 1.0 if source == "LLM_FALLBACK" else "",
+            "teacher_confidence_hdh": 1.0 if source == "LLM_FALLBACK" else "",
+            "teacher_signal_status": "hard_label" if source == "LLM_FALLBACK" else "",
+            "teacher_signal_skip_training": "false",
             "confidence_cs": 0.9 if source == "SURROGATE" else "",
             "confidence_mc": 0.9 if source == "SURROGATE" else "",
             "confidence_hdh": 0.8 if source == "SURROGATE" else "",
@@ -257,7 +266,7 @@ def test_distillation_templates_preserve_cache_c1_client_setup():
 
         assert actual_clients == expected_clients
         assert config["patterns"]["heterogeneous_data_handler"]["enabled"] is False
-        assert config["distillation_fallback"] == "debate"
+        assert config["distillation_fallback"] == "role"
 
 
 def test_effective_config_persists_distillation_fallback_override(tmp_path):

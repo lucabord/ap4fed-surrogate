@@ -31,6 +31,9 @@ class DistillationAgentPolicyMixin:
         "selected_features_mc", "selected_features_hdh",
         "teacher_votes_cs", "teacher_votes_mc", "teacher_votes_hdh",
         "teacher_prob_cs_on", "teacher_prob_mc_on", "teacher_prob_hdh_on",
+        "teacher_confidence_cs", "teacher_confidence_mc", "teacher_confidence_hdh",
+        "teacher_signal_status", "teacher_signal_skip_training",
+        "teacher_signal_consensus_turn", "training_example_added",
         *[f"state_{name}" for name in STATE_FEATURE_NAMES],
         "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds",
         "total_decision_time_seconds",
@@ -43,11 +46,50 @@ class DistillationAgentPolicyMixin:
     def _run_distillation_fallback(
         self, fallback_strategy: str, base_config: Dict, current_round: int
     ) -> Tuple[Dict, List[str]]:
+        self._last_distillation_teacher_signal = {}
         if fallback_strategy == "role":
             return self._decide_role(base_config, current_round)
         if fallback_strategy == "debate":
             return self._decide_debate(base_config, current_round)
         return self._decide_voting(base_config, current_round)
+
+    @staticmethod
+    def _label_probability(value: str) -> float:
+        return 1.0 if str(value).strip().upper() == "ON" else 0.0
+
+    def _distillation_teacher_signal(self, applied_decision: Dict) -> Dict:
+        signal = getattr(self, "_last_distillation_teacher_signal", {}) or {}
+        raw_probabilities = signal.get("probabilities") or {}
+        raw_confidences = signal.get("confidences") or {}
+        probabilities = {}
+        confidences = {}
+        for pattern in PATTERNS:
+            hard_probability = self._label_probability(applied_decision.get(pattern, "OFF"))
+            try:
+                probability = float(raw_probabilities.get(pattern, hard_probability))
+            except (TypeError, ValueError):
+                probability = hard_probability
+            if not 0.0 <= probability <= 1.0:
+                probability = hard_probability
+            majority_label = 1.0 if probability >= 0.5 else 0.0
+            if majority_label != hard_probability:
+                probability = hard_probability
+            probabilities[pattern] = probability
+
+            try:
+                confidence = float(raw_confidences.get(pattern, max(probability, 1.0 - probability)))
+            except (TypeError, ValueError):
+                confidence = max(probability, 1.0 - probability)
+            if not 0.0 < confidence <= 1.0:
+                confidence = max(probability, 1.0 - probability)
+            confidences[pattern] = confidence
+        return {
+            "status": str(signal.get("status", "hard_label")),
+            "skip_training": bool(signal.get("skip_training", False)),
+            "consensus_turn": signal.get("consensus_turn", ""),
+            "probabilities": probabilities,
+            "confidences": confidences,
+        }
 
     @staticmethod
     def _decision_from_distillation_config(config: Dict) -> Dict:
@@ -210,8 +252,15 @@ class DistillationAgentPolicyMixin:
 
         fallback_logs: List[str] = []
         fallback_llm_time = 0.0
-        teacher_decisions: List[Dict] = []
         teacher_votes = {pattern: tuple() for pattern in PATTERNS}
+        teacher_signal = {
+            "status": "",
+            "skip_training": False,
+            "consensus_turn": "",
+            "probabilities": {pattern: None for pattern in PATTERNS},
+            "confidences": {pattern: None for pattern in PATTERNS},
+        }
+        training_example_added = False
         if use_surrogate:
             decision = prediction["decision"]
         else:
@@ -221,19 +270,15 @@ class DistillationAgentPolicyMixin:
             )
             fallback_llm_time = time.perf_counter() - fallback_started
             decision = self._decision_from_distillation_config(fallback_config)
-            if fallback_strategy == "debate":
-                teacher_decisions = list(
-                    getattr(self, "_last_debate_agent_decisions", []) or []
-                )
 
         post_started = time.perf_counter()
         new_config, applied_decision = self._apply_distillation_decision(
             base_config, decision, logs
         )
-        if not use_surrogate and state_valid:
-            teacher_votes = surrogate.build_teacher_votes(
-                applied_decision, teacher_decisions
-            )
+        if not use_surrogate:
+            teacher_signal = self._distillation_teacher_signal(applied_decision)
+        if not use_surrogate and state_valid and not teacher_signal["skip_training"]:
+            teacher_votes = surrogate.build_teacher_votes(applied_decision)
             surrogate.add_llm_example(
                 state_vector,
                 applied_decision,
@@ -242,7 +287,10 @@ class DistillationAgentPolicyMixin:
                 teacher_phase=teacher_phase,
                 end_teacher_phase=teacher_phase and current_round == surrogate.teacher_rounds,
                 teacher_votes=teacher_votes,
+                teacher_probabilities=teacher_signal["probabilities"],
+                teacher_confidences=teacher_signal["confidences"],
             )
+            training_example_added = True
         surrogate_reasoning_time += time.perf_counter() - post_started
         training_after = surrogate.training_example_count
         total_decision_time = time.perf_counter() - started
@@ -262,6 +310,7 @@ class DistillationAgentPolicyMixin:
             )
             for pattern in PATTERNS
         }
+        teacher_confidences = teacher_signal["confidences"]
         logs.extend(fallback_logs)
         logs.extend([
             f"[State Vector] {'VALID' if state_valid else 'INVALID'}"
@@ -288,6 +337,12 @@ class DistillationAgentPolicyMixin:
             f"CS_ON={self._format_probability(teacher_probabilities['client_selector'])}; "
             f"MC_ON={self._format_probability(teacher_probabilities['message_compressor'])}; "
             f"HDH_ON={self._format_probability(teacher_probabilities['heterogeneous_data_handler'])}",
+            "[Teacher Confidence] "
+            f"CS={self._format_probability(teacher_confidences['client_selector'])}; "
+            f"MC={self._format_probability(teacher_confidences['message_compressor'])}; "
+            f"HDH={self._format_probability(teacher_confidences['heterogeneous_data_handler'])}; "
+            f"status={teacher_signal['status']}; "
+            f"skip_training={teacher_signal['skip_training']}",
             f"[Decision Source] {'SURROGATE' if use_surrogate else 'LLM_FALLBACK'}",
             f"[Fallback Reason] {fallback_reason}",
             f"[Decision] CS={applied_decision['client_selector']}; "
@@ -348,9 +403,16 @@ class DistillationAgentPolicyMixin:
             "teacher_votes_cs": ",".join(str(value) for value in teacher_votes["client_selector"]),
             "teacher_votes_mc": ",".join(str(value) for value in teacher_votes["message_compressor"]),
             "teacher_votes_hdh": ",".join(str(value) for value in teacher_votes["heterogeneous_data_handler"]),
-            "teacher_prob_cs_on": teacher_probabilities["client_selector"] if teacher_probabilities["client_selector"] is not None else "",
-            "teacher_prob_mc_on": teacher_probabilities["message_compressor"] if teacher_probabilities["message_compressor"] is not None else "",
-            "teacher_prob_hdh_on": teacher_probabilities["heterogeneous_data_handler"] if teacher_probabilities["heterogeneous_data_handler"] is not None else "",
+            "teacher_prob_cs_on": teacher_signal["probabilities"]["client_selector"] if teacher_signal["probabilities"]["client_selector"] is not None else "",
+            "teacher_prob_mc_on": teacher_signal["probabilities"]["message_compressor"] if teacher_signal["probabilities"]["message_compressor"] is not None else "",
+            "teacher_prob_hdh_on": teacher_signal["probabilities"]["heterogeneous_data_handler"] if teacher_signal["probabilities"]["heterogeneous_data_handler"] is not None else "",
+            "teacher_confidence_cs": teacher_confidences["client_selector"] if teacher_confidences["client_selector"] is not None else "",
+            "teacher_confidence_mc": teacher_confidences["message_compressor"] if teacher_confidences["message_compressor"] is not None else "",
+            "teacher_confidence_hdh": teacher_confidences["heterogeneous_data_handler"] if teacher_confidences["heterogeneous_data_handler"] is not None else "",
+            "teacher_signal_status": teacher_signal["status"],
+            "teacher_signal_skip_training": "true" if teacher_signal["skip_training"] else "false",
+            "teacher_signal_consensus_turn": teacher_signal["consensus_turn"],
+            "training_example_added": "true" if training_example_added else "false",
             **state_columns,
             "surrogate_reasoning_time_seconds": surrogate_reasoning_time,
             "fallback_llm_time_seconds": fallback_llm_time,

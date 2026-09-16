@@ -241,12 +241,13 @@ confidenze, feature selezionate, dimensione del training set e tempi separati.
 
 ### Sensitivity dell'intervallo di incertezza
 
-La prima fase della sensitivity mantiene `teacher_rounds=3`, `C=0.1`,
-`min_votes_per_class=2` e fallback `debate`. La campagna esistente
-`EXP_D1_DISTILLATION_DEBATE_SOFT_V1` copre gia `[0.40, 0.60]`; il runner
-dedicato esegue in sequenza soltanto i due punti mancanti:
+La prima fase della sensitivity mantiene `teacher_rounds=3`, `C=0.1` e
+`min_votes_per_class=2`. Il runner dedicato esegue in sequenza i tre
+intervalli per ciascun fallback selezionato (`voting`, `debate`, `role` di
+default):
 
 - `EXP_D1_SENS_U10_K3`: `[0.45, 0.55]`;
+- `EXP_D1_SENS_U20_K3`: `[0.40, 0.60]`;
 - `EXP_D1_SENS_U30_K3`: `[0.35, 0.65]`.
 
 Prima valida entrambe le configurazioni senza avviare Docker:
@@ -255,12 +256,22 @@ Prima valida entrambe le configurazioni senza avviare Docker:
 python3 Docker/run_distillation_interval_sensitivity.py --dry-run
 ```
 
-Poi esegue le due campagne complete, 10 run per testo e 10 per immagine per
-ciascun intervallo:
+Poi esegue le campagne complete, 10 run per testo e 10 per immagine per
+ciascuna coppia intervallo/fallback. Con i default sono 9 campagne:
 
 ```bash
 export HF_TOKEN="<token-hugging-face>"
 python3 Docker/run_distillation_interval_sensitivity.py
+```
+
+I risultati vengono archiviati sotto
+`thesis-experiments/experiments/EXP_DISTILLATION/<fallback>/`, ad esempio
+`thesis-experiments/experiments/EXP_DISTILLATION/debate/EXP_D1_SENS_U20_K3_DEBATE`.
+
+Per lanciare un solo fallback:
+
+```bash
+python3 Docker/run_distillation_interval_sensitivity.py --fallbacks role
 ```
 
 Il repository dei risultati predefinito e il sibling `thesis-experiments`; si

@@ -55,6 +55,8 @@ class DistillationExample:
     state: Dict[str, float]
     labels: Dict[str, int]
     teacher_votes: Dict[str, Tuple[int, ...]]
+    teacher_probabilities: Dict[str, float]
+    teacher_confidences: Dict[str, float]
     round_number: int
     selection_value: Optional[int] = None
 
@@ -178,11 +180,15 @@ class ProgressiveLogisticDistiller:
         teacher_phase: bool,
         end_teacher_phase: bool = False,
         teacher_votes: Optional[Dict[str, Sequence[int]]] = None,
+        teacher_probabilities: Optional[Dict[str, float]] = None,
+        teacher_confidences: Optional[Dict[str, float]] = None,
     ) -> None:
         """Store one authoritative LLM label and retrain according to policy."""
         context = self._state_context(state_vector, number_of_lowspec_clients)
         labels = self._binary_labels(final_llm_decision)
         normalized_votes = {}
+        normalized_probabilities = {}
+        normalized_confidences = {}
         for pattern in PATTERNS:
             try:
                 raw_votes = tuple(
@@ -194,6 +200,21 @@ class ProgressiveLogisticDistiller:
                 normalized_votes[pattern] = raw_votes
             else:
                 normalized_votes[pattern] = (labels[pattern],)
+            try:
+                probability = float((teacher_probabilities or {}).get(pattern))
+            except (TypeError, ValueError):
+                probability = float(labels[pattern])
+            if not math.isfinite(probability):
+                probability = float(labels[pattern])
+            normalized_probabilities[pattern] = min(1.0, max(0.0, probability))
+
+            try:
+                confidence = float((teacher_confidences or {}).get(pattern))
+            except (TypeError, ValueError):
+                confidence = 1.0
+            if not math.isfinite(confidence):
+                confidence = 1.0
+            normalized_confidences[pattern] = min(1.0, max(1e-6, confidence))
         selection_value = None
         if labels["client_selector"] == 1:
             try:
@@ -205,6 +226,8 @@ class ProgressiveLogisticDistiller:
                 state=context,
                 labels=labels,
                 teacher_votes=normalized_votes,
+                teacher_probabilities=normalized_probabilities,
+                teacher_confidences=normalized_confidences,
                 round_number=int(round_number),
                 selection_value=selection_value,
             )
@@ -217,13 +240,9 @@ class ProgressiveLogisticDistiller:
 
     def retrain(self) -> None:
         for pattern in PATTERNS:
-            votes = [
-                vote
-                for example in self.examples
-                for vote in example.teacher_votes[pattern]
-            ]
-            on_count = sum(votes)
-            off_count = len(votes) - on_count
+            labels_for_pattern = [example.labels[pattern] for example in self.examples]
+            on_count = sum(labels_for_pattern)
+            off_count = len(labels_for_pattern) - on_count
             enough_examples = len(self.examples) >= self.teacher_rounds
             enough_votes = min(on_count, off_count) >= self.min_votes_per_class
             if not enough_examples or not enough_votes:
@@ -237,11 +256,12 @@ class ProgressiveLogisticDistiller:
             features = self.pattern_features[pattern]
             matrix = []
             labels = []
+            sample_weights = []
             for example in self.examples:
                 row = [example.state[name] for name in features]
-                for vote in example.teacher_votes[pattern]:
-                    matrix.append(row)
-                    labels.append(vote)
+                matrix.append(row)
+                labels.append(example.labels[pattern])
+                sample_weights.append(example.teacher_confidences[pattern])
             model = Pipeline([
                 ("scaler", StandardScaler()),
                 ("classifier", LogisticRegression(
@@ -251,7 +271,7 @@ class ProgressiveLogisticDistiller:
                     random_state=0,
                 )),
             ])
-            model.fit(matrix, labels)
+            model.fit(matrix, labels, classifier__sample_weight=sample_weights)
             self.models[pattern] = model
         self.last_retrained_example_count = len(self.examples)
 

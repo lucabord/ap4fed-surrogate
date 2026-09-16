@@ -55,6 +55,9 @@ REQUIRED_DISTILLATION_FIELDS = {
     "selected_features_mc", "selected_features_hdh",
     "teacher_votes_cs", "teacher_votes_mc", "teacher_votes_hdh",
     "teacher_prob_cs_on", "teacher_prob_mc_on", "teacher_prob_hdh_on",
+    "teacher_confidence_cs", "teacher_confidence_mc", "teacher_confidence_hdh",
+    "teacher_signal_status", "teacher_signal_skip_training",
+    "teacher_signal_consensus_turn", "training_example_added",
     "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds",
     "total_decision_time_seconds",
     *{f"state_{name}" for name in DISTILLATION_STATE_FEATURES},
@@ -273,6 +276,7 @@ def validate_distillation_run(
             raise RuntimeError(f"{run_id}: discontinuous training example count in round {round_id}")
         state_valid = truthy(row["state_valid"])
         teacher_phase = truthy(row["teacher_phase"])
+        training_added = truthy(row["training_example_added"])
         if teacher_phase != (round_id <= teacher_rounds):
             raise RuntimeError(f"{run_id}: incorrect teacher phase marker in round {round_id}")
         if teacher_phase and (source != "LLM_FALLBACK" or reason != "teacher_phase"):
@@ -281,8 +285,9 @@ def validate_distillation_run(
             if reason != "NONE" or not state_valid or after != before:
                 raise RuntimeError(f"{run_id}: invalid surrogate update in round {round_id}")
         elif state_valid:
-            if after != before + 1:
-                raise RuntimeError(f"{run_id}: valid LLM fallback must add one label in round {round_id}")
+            expected_after = before + 1 if training_added else before
+            if after != expected_after:
+                raise RuntimeError(f"{run_id}: invalid LLM fallback label count in round {round_id}")
         elif after != before:
             raise RuntimeError(f"{run_id}: invalid state must not add a label in round {round_id}")
         previous_after = after
@@ -329,6 +334,9 @@ def validate_distillation_run(
         "mean_teacher_cs_on": mean_optional("teacher_prob_cs_on"),
         "mean_teacher_mc_on": mean_optional("teacher_prob_mc_on"),
         "mean_teacher_hdh_on": mean_optional("teacher_prob_hdh_on"),
+        "mean_teacher_cs_confidence": mean_optional("teacher_confidence_cs"),
+        "mean_teacher_mc_confidence": mean_optional("teacher_confidence_mc"),
+        "mean_teacher_hdh_confidence": mean_optional("teacher_confidence_hdh"),
         "total_surrogate_reasoning_time_s": sum(
             number(row["surrogate_reasoning_time_seconds"], "surrogate_reasoning_time_seconds", run_id)
             for row in rows

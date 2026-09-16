@@ -38,6 +38,11 @@ class RoleAgentPolicyMixin:
 
         specialist = { "client_selector": {}, "message_compressor": {}, "heterogeneous_data_handler": {} }
         specialist_rat = { "client_selector": "", "message_compressor": "", "heterogeneous_data_handler": "" }
+        specialist_confidence = {
+            "client_selector": 0.5,
+            "message_compressor": 0.5,
+            "heterogeneous_data_handler": 0.5,
+        }
 
         def _onoff(x): return "ON" if str(x).strip().upper() == "ON" else "OFF"
 
@@ -55,12 +60,13 @@ class RoleAgentPolicyMixin:
                     f"- Decide ONLY '{key_focus}' as ON or OFF.\n"
                     "- For the other patterns, copy their values EXACTLY from PrevAP into your JSON.\n"
                     "- Your 'rationale' MUST discuss ONLY the focused pattern; do NOT ever mention the other patterns.\n"
+                    "- Include a numeric 'confidence' between 0.0 and 1.0 for your focused-pattern decision, where higher means the metric evidence strongly supports the decision.\n"
                     "- If you set 'client_selector' to ON, you MUST derive 'selection_value' from the CPUs of the clients listed in the current System Configuration, as explained in the Guardrails, and choose a threshold that excludes only the slowest clients without killing the round.\n"
                     "- If the focused pattern has been OFF in several recent rounds while the typical conditions for using it are present (for example, high communication time for MC, non-IID clients for HDH, or very high round time with slow clients for CS), treating it as always OFF is a mistake and you should seriously consider turning it ON.\n"
                     "- Before finalizing 'selection_value', simulate its effect over cpu_per_client: DO NOT choose any value that would leave fewer than two clients with CPU > selection_value.\n"
                     "Output STRICTLY one JSON object with EXACTLY these keys:\n"
                     "  'client_selector', 'selection_value' (ONLY if client_selector='ON'), \n"
-                    "'message_compressor', 'heterogeneous_data_handler', 'rationale'.\n"
+                    "'message_compressor', 'heterogeneous_data_handler', 'confidence', 'rationale'.\n"
                     "Do not add extra keys. Do not use markdown fences."
                 )
                 prompt = base_p + role_focus
@@ -107,6 +113,11 @@ class RoleAgentPolicyMixin:
 
                 specialist[key_focus] = out
                 specialist_rat[key_focus] = r_i
+                try:
+                    confidence = float(d_i.get("confidence", 0.5))
+                except (TypeError, ValueError):
+                    confidence = 0.5
+                specialist_confidence[key_focus] = min(1.0, max(0.0, confidence))
 
                 if key_focus == "client_selector":
                     logs.append(f"[Agent CS] Decision ({MODEL}): CS: ·→{'✅' if cs_val=='ON' else '❌'}")
@@ -130,6 +141,7 @@ class RoleAgentPolicyMixin:
                 else:
                     specialist[key_focus] = {"client_selector": prev_cs, "message_compressor": prev_mc, "heterogeneous_data_handler": prev_hdh}
                 specialist_rat[key_focus] = ""
+                specialist_confidence[key_focus] = 0.5
                 logs.append(f"[Agent {label}] ERROR: {e!r}")
                 logs.append("")
 
@@ -199,6 +211,17 @@ class RoleAgentPolicyMixin:
                 "selection_criteria": criteria,
                 "selection_value": sel_val,
             }
+        self._last_distillation_teacher_signal = {
+            "strategy": "role",
+            "status": "specialist_merge",
+            "probabilities": {
+                "client_selector": 1.0 if cs_final == "ON" else 0.0,
+                "message_compressor": 1.0 if mc_final == "ON" else 0.0,
+                "heterogeneous_data_handler": 1.0 if hdh_final == "ON" else 0.0,
+            },
+            "confidences": specialist_confidence,
+            "skip_training": False,
+        }
 
         self.update_json(new_cfg)
         self.update_config(new_cfg)
