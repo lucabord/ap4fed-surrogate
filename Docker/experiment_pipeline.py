@@ -79,6 +79,13 @@ def load_json(path: Path) -> dict:
         return json.load(handle)
 
 
+def write_json_atomic(path: Path, data: dict) -> None:
+    """Write JSON via a temp file + rename so a kill mid-write can never corrupt ``path``."""
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
 def compose_for(config: dict) -> Path:
     policy = str(config.get("adaptation", "voting")).lower().replace("_", "-")
     aliases = {
@@ -146,14 +153,22 @@ def run_command(command: list[str], env: dict, log_path: Path, cwd: Path = HERE)
         raise RuntimeError(f"Command failed ({completed.returncode}); see {log_path}")
 
 
-def copy_run_outputs(run_dir: Path, config_source: Path, log_path: Path) -> None:
-    run_dir.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(config_source, run_dir / "config.json")
-    shutil.copy2(log_path, run_dir / "execution.log")
+def copy_run_outputs(staging_dir: Path, config_source: Path, log_path: Path) -> None:
+    """Copy a completed run's outputs into ``staging_dir`` (never the final run_id path).
+
+    The caller only renames staging_dir to its final name after validate_run()
+    confirms the copy is complete, so a kill/crash mid-copy can never leave a
+    partially-populated directory under the final run_id name.
+    """
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True)
+    shutil.copy2(config_source, staging_dir / "config.json")
+    shutil.copy2(log_path, staging_dir / "execution.log")
     if not PERFORMANCE_DIR.exists():
         raise RuntimeError("performance directory was not produced")
     for item in PERFORMANCE_DIR.iterdir():
-        target = run_dir / item.name
+        target = staging_dir / item.name
         shutil.copytree(item, target) if item.is_dir() else shutil.copy2(item, target)
 
 
@@ -499,7 +514,7 @@ def write_average(modality_dir: Path, summaries: list[dict]) -> None:
         },
         "per_run": summaries,
     }
-    (average_dir / "summary.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(average_dir / "summary.json", payload)
 
 
 def git_provenance(repo: Path) -> dict:
@@ -570,7 +585,7 @@ def main() -> int:
             "caching_insertion_rule": "valid LLM fallback decisions only; cache hits are never inserted",
         })
     manifest["status"] = "running"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(manifest_path, manifest)
     try:
         for modality, config_source in configs.items():
             config = load_json(config_source)
@@ -594,11 +609,24 @@ def main() -> int:
                     summaries.append({"run_id": run_id, **summary})
                     print(f"resume: keeping completed {modality}/{run_id}")
                     continue
-                if args.resume and log_path.exists():
-                    raise RuntimeError(
-                        f"Cannot resume: partial log exists for {modality}/{run_id}. "
-                        f"Delete it before retrying: {log_path}"
-                    )
+                # No committed result for this run_id yet. Anything left behind by a
+                # previous kill/crash (staged output, a partial log, orphaned
+                # containers) is safe to discard automatically: copy_run_outputs()
+                # only ever writes into a staging dir, and run_dir (the final path
+                # checked above) is only created by an atomic rename after
+                # validate_run() succeeds on that staging dir. So run_dir existing
+                # is the sole source of truth for "this run is done" - nothing
+                # "completed" can be lost by cleaning up here.
+                staging_dir = modality_dir / f".{run_id}.partial"
+                if staging_dir.exists():
+                    shutil.rmtree(staging_dir)
+                    print(f"resume: discarding incomplete staged output for {modality}/{run_id}")
+                if log_path.exists():
+                    log_path.unlink()
+                run_command(
+                    ["docker", "compose", "-f", str(compose), "down", "--remove-orphans"],
+                    os.environ.copy(), log_path,
+                )
                 if PERFORMANCE_DIR.exists():
                     shutil.rmtree(PERFORMANCE_DIR)
                 shutil.copy2(config_source, CONFIG_PATH)
@@ -620,17 +648,19 @@ def main() -> int:
                     run_command(command, env, log_path)
                 finally:
                     run_command(["docker", "compose", "-f", str(compose), "down"], env, log_path)
-                copy_run_outputs(run_dir, config_source, log_path)
+                copy_run_outputs(staging_dir, config_source, log_path)
                 log_path.unlink()
-                summaries.append({"run_id": run_id, **validate_run(run_dir, args.experiment_id, run_id, config)})
+                summary = validate_run(staging_dir, args.experiment_id, run_id, config)
+                staging_dir.rename(run_dir)
+                summaries.append({"run_id": run_id, **summary})
             write_average(modality_dir, summaries)
         manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
         manifest["status"] = "success"
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        write_json_atomic(manifest_path, manifest)
     except Exception:
         manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
         manifest["status"] = "failed"
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        write_json_atomic(manifest_path, manifest)
         raise
     finally:
         CONFIG_PATH.write_bytes(original_config)

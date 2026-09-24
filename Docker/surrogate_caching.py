@@ -29,6 +29,8 @@ class CachingNearestNeighbor:
         "n_participating_clients",
     ]
 
+    MAX_ZSCORE = 10.0
+
     def __init__(self, cold_start_rounds: int = 5, confidence_threshold: float = 0.5):
         if int(cold_start_rounds) < 1:
             raise ValueError("cold_start_rounds must be at least 1")
@@ -117,7 +119,8 @@ class CachingNearestNeighbor:
 
     def _normalize(self, state_vector: List[float]) -> List[float]:
         values = self._validated_state(state_vector)
-        return ((values - self.running_mean) / (self.running_std + 1e-8)).tolist()
+        z = (values - self.running_mean) / (self.running_std + 1e-8)
+        return np.clip(z, -self.MAX_ZSCORE, self.MAX_ZSCORE).tolist()
 
     def _weighted_distance(self, a: List[float], b: List[float]) -> float:
         left = self._validated_state(a)

@@ -4,7 +4,7 @@
   "clients": 5,
   "clients_per_round": 5,
   "adaptation": "caching",
-  "caching_fallback": "debate",
+  "caching_fallback": "role",
   "caching_cold_start_rounds": 5,
   "caching_confidence_threshold": 0.4,
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
