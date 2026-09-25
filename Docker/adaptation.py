@@ -67,7 +67,7 @@ class AdaptationManager(AgentPolicyMixin):
             self._caching_surrogate = CachingNearestNeighbor(
                 cold_start_rounds=int(default_config.get("caching_cold_start_rounds", 5)),
                 confidence_threshold=float(
-                    default_config.get("caching_confidence_threshold", 0.5)
+                    default_config.get("caching_confidence_threshold", 0.667)
                 ),
             )
         if self.enabled:

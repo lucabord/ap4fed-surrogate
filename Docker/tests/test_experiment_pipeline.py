@@ -114,7 +114,8 @@ def test_validate_caching_run_and_summary(tmp_path):
     _write_csv(agent_metrics, agent_rows[0].keys(), agent_rows)
 
     fields = list(experiment_pipeline.CACHING_DECISION_FIELDS)
-    uniform_weights = [1.0 / 19] * 19
+    uniform_weights = [1.0 / 12] * 12
+    threshold = 0.667
     caching_rows = []
     for round_id in range(1, 10):
         is_fallback = round_id <= 5
@@ -125,16 +126,13 @@ def test_validate_caching_run_and_summary(tmp_path):
             "fallback_reason": "cold_start" if is_fallback else "NONE",
             "fallback_strategy": "voting",
             "cache_updated": "YES" if is_fallback else "NO",
-            "confidence": 0.0 if is_fallback else 0.9,
-            "distance_to_nearest": -1.0 if is_fallback else 0.1,
-            "nearest_round": "" if is_fallback else 5,
+            "confidence_round": 0.0 if is_fallback else 0.9,
             "cache_size_before": round_id - 1 if is_fallback else 5,
             "cache_size_after": round_id if is_fallback else 5,
             "cold_start_rounds": 5,
-            "confidence_threshold": 0.5,
+            "confidence_threshold": threshold,
             "state_valid": "true",
             "missing_state_features": "",
-            "feature_weights": json.dumps(uniform_weights),
             "decision_cs": "OFF",
             "decision_mc": "ON",
             "decision_hdh": "OFF",
@@ -143,8 +141,14 @@ def test_validate_caching_run_and_summary(tmp_path):
             "fallback_llm_time_seconds": 1.0 if is_fallback else 0.0,
             "total_decision_time_seconds": 1.001 if is_fallback else 0.001,
         })
+        for suffix in ("cs", "hdh", "mc"):
+            row[f"confidence_{suffix}"] = 0.0 if is_fallback else 0.9
+            row[f"distance_{suffix}"] = -1.0 if is_fallback else 0.1
+            row[f"nearest_round_{suffix}"] = "" if is_fallback else 5
+            row[f"feature_weights_{suffix}"] = json.dumps(uniform_weights)
         for feature in experiment_pipeline.CACHING_FEATURE_NAMES:
             row[f"state_{feature}"] = 1.0
+            row[f"state_norm_{feature}"] = 0.5 if round_id > 1 else ""
         caching_rows.append(row)
     _write_csv(run_dir / "FLwithAP_caching_decisions.csv", fields, caching_rows)
 
@@ -152,6 +156,7 @@ def test_validate_caching_run_and_summary(tmp_path):
         "rounds": 10,
         "adaptation": "caching",
         "caching_fallback": "voting",
+        "caching_confidence_threshold": threshold,
     }
     summary = experiment_pipeline.validate_run(run_dir, "EXP_TEST", "run_01", config)
 

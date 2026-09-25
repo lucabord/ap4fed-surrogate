@@ -18,12 +18,9 @@ from surrogate_caching import CachingNearestNeighbor
 def _aggregate():
     return {
         "mean_f1": 0.8,
-        "mean_training_time": 10.0,
         "mean_comm_time": 2.0,
         "mean_total_time_excl_agent": 20.0,
         "mean_jsd": 0.3,
-        "training_time_stats": {"count": 5, "mean": 10.0, "min": 8.0, "max": 12.0},
-        "comm_time_stats": {"count": 5, "mean": 2.0, "min": 1.0, "max": 3.0},
     }
 
 
@@ -113,7 +110,7 @@ def test_invalid_state_falls_back_without_cache_insertion(tmp_path, monkeypatch)
     row = next(csv.DictReader(output.open(newline="", encoding="utf-8")))
     assert row["fallback_reason"] == "missing_state_feature"
     assert row["cache_updated"] == "NO"
-    assert "mean_f1" in row["missing_state_features"]
+    assert "f1" in row["missing_state_features"]
 
 
 def test_configured_fallback_strategies_are_reused(tmp_path, monkeypatch):
@@ -125,3 +122,22 @@ def test_configured_fallback_strategies_are_reused(tmp_path, monkeypatch):
         policy._decide_caching(_base_config(), 1)
 
         assert policy.fallback_calls == [strategy]
+
+
+def test_logged_normalized_state_excludes_current_round(tmp_path, monkeypatch):
+    output = tmp_path / "FLwithAP_caching_decisions.csv"
+    monkeypatch.setattr(agent_policy_caching, "CACHING_DECISIONS_CSV_FILE", str(output))
+    policy = FakeCachingPolicy()
+    policy._caching_surrogate = CachingNearestNeighbor(5, 0.5)
+
+    policy._decide_caching(_base_config(), 1)
+    policy._last_round_agg = dict(_aggregate(), mean_comm_time=4.0)
+    policy._previous_round_agg = _aggregate()
+    policy._decide_caching(_base_config(), 2)
+
+    rows = list(csv.DictReader(output.open(newline="", encoding="utf-8")))
+    # Round 1: empty pre-query cache -> no normalized state is logged.
+    assert rows[0]["state_norm_comm_time"] == ""
+    # Round 2: cache holds only round 1 (comm_time=2.0, MAD=0), so the current
+    # comm_time=4.0 must be clipped to +10; including round 2 itself would not.
+    assert float(rows[1]["state_norm_comm_time"]) == 10.0

@@ -38,22 +38,26 @@ FL_METRICS = (
     "Val Loss", "Val Accuracy", "Val F1",
 )
 CACHING_FEATURE_NAMES = [
-    "mean_f1", "mean_training_time", "training_time_min", "training_time_max",
-    "mean_comm_time", "comm_time_min", "comm_time_max",
-    "mean_total_time_excl_agent", "mean_jsd",
-    "f1_delta", "training_time_delta", "comm_time_delta", "total_time_delta", "jsd_delta",
-    "round_progress", "cs_active", "mc_active", "hdh_active", "n_participating_clients",
+    "f1_delta", "total_round_time_delta", "jsd_delta", "comm_time_delta",
+    "f1", "jsd", "total_round_time", "comm_time",
+    "round_progress", "cs_active", "hdh_active", "mc_active",
 ]
 CACHING_DECISION_FIELDS = [
     "round", "decision_source", "fallback_reason", "fallback_strategy", "cache_updated",
-    "confidence", "distance_to_nearest", "nearest_round",
+    "confidence_round",
+    "confidence_cs", "confidence_hdh", "confidence_mc",
+    "distance_cs", "distance_hdh", "distance_mc",
+    "nearest_round_cs", "nearest_round_hdh", "nearest_round_mc",
     "cache_size_before", "cache_size_after", "cold_start_rounds", "confidence_threshold",
     "state_valid", "missing_state_features",
     *(f"state_{name}" for name in CACHING_FEATURE_NAMES),
-    "feature_weights", "decision_cs", "decision_mc", "decision_hdh",
+    *(f"state_norm_{name}" for name in CACHING_FEATURE_NAMES),
+    "feature_weights_cs", "feature_weights_hdh", "feature_weights_mc",
+    "decision_cs", "decision_mc", "decision_hdh",
     "decision_selection_value", "surrogate_reasoning_time_seconds",
     "fallback_llm_time_seconds", "total_decision_time_seconds",
 ]
+CACHING_PATTERN_SUFFIXES = {"client_selector": "cs", "heterogeneous_data_handler": "hdh", "message_compressor": "mc"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -137,7 +141,7 @@ def validate_config(config: dict, modality: str) -> None:
             raise ValueError(
                 f"{modality}: caching_cold_start_rounds must be between 1 and rounds - 1"
             )
-        threshold = float(config.get("caching_confidence_threshold", 0.5))
+        threshold = float(config.get("caching_confidence_threshold", 0.667))
         if not 0.0 <= threshold <= 1.0:
             raise ValueError(
                 f"{modality}: caching_confidence_threshold must be between 0 and 1"
@@ -224,9 +228,9 @@ def _validate_caching_rows(
 
     fallback_strategy = str(config.get("caching_fallback", "voting")).lower().strip()
     configured_cold_start = int(config.get("caching_cold_start_rounds", 5))
-    configured_threshold = float(config.get("caching_confidence_threshold", 0.5))
+    configured_threshold = float(config.get("caching_confidence_threshold", 0.667))
     confidence_values = []
-    distance_values = []
+    distance_values: dict[str, list[float]] = {"cs": [], "hdh": [], "mc": []}
     previous_cache_size = 0
     for row, round_id in zip(decision_rows, actual_rounds):
         source = row["decision_source"]
@@ -284,20 +288,37 @@ def _validate_caching_rows(
         elif selection_value != "":
             raise RuntimeError(f"{run_id}: CS is OFF with selection_value in round {round_id}")
 
-        weights = json.loads(row["feature_weights"])
-        if (
-            len(weights) != len(CACHING_FEATURE_NAMES)
-            or not all(math.isfinite(float(value)) and float(value) > 0.0 for value in weights)
-            or not math.isclose(sum(float(value) for value in weights), 1.0, rel_tol=1e-6, abs_tol=1e-6)
-        ):
-            raise RuntimeError(f"{run_id}: invalid feature weights in round {round_id}")
+        for suffix in ("cs", "hdh", "mc"):
+            weights = json.loads(row[f"feature_weights_{suffix}"])
+            if (
+                len(weights) != len(CACHING_FEATURE_NAMES)
+                or not all(math.isfinite(float(value)) and float(value) >= 0.0 for value in weights)
+                or not math.isclose(sum(float(value) for value in weights), 1.0, rel_tol=1e-6, abs_tol=1e-6)
+            ):
+                raise RuntimeError(f"{run_id}: invalid feature_weights_{suffix} in round {round_id}")
         if state_valid:
             for feature in CACHING_FEATURE_NAMES:
                 value = number(row[f"state_{feature}"], f"state_{feature}", run_id)
                 if not math.isfinite(value):
                     raise RuntimeError(f"{run_id}: non-finite state feature in round {round_id}")
-        elif any(row[f"state_{feature}"] != "" for feature in CACHING_FEATURE_NAMES):
-            raise RuntimeError(f"{run_id}: invalid state contains imputed features in round {round_id}")
+                # Normalization uses only the pre-query cache: with an empty
+                # cache the median/MAD features are undefined and none is logged.
+                if before == 0:
+                    if row[f"state_norm_{feature}"] != "":
+                        raise RuntimeError(
+                            f"{run_id}: normalized state logged with an empty cache in round {round_id}"
+                        )
+                    continue
+                norm_value = number(
+                    row[f"state_norm_{feature}"], f"state_norm_{feature}", run_id
+                )
+                if not math.isfinite(norm_value) or abs(norm_value) > 10.0 + 1e-9:
+                    raise RuntimeError(f"{run_id}: invalid normalized state feature in round {round_id}")
+        else:
+            if any(row[f"state_{feature}"] != "" for feature in CACHING_FEATURE_NAMES):
+                raise RuntimeError(f"{run_id}: invalid state contains imputed features in round {round_id}")
+            if any(row[f"state_norm_{feature}"] != "" for feature in CACHING_FEATURE_NAMES):
+                raise RuntimeError(f"{run_id}: invalid state contains imputed normalized features in round {round_id}")
 
         surrogate_time = number(
             row["surrogate_reasoning_time_seconds"], "surrogate_reasoning_time_seconds", run_id
@@ -328,24 +349,65 @@ def _validate_caching_rows(
                     f"{run_id}: debate fallback round {round_id} must have complete 3-call turns"
                 )
 
-        distance = number(row["distance_to_nearest"], "distance_to_nearest", run_id)
-        confidence = number(row["confidence"], "confidence", run_id)
-        if not 0.0 <= confidence <= 1.0 or distance < -1.0:
-            raise RuntimeError(f"{run_id}: invalid cache confidence/distance in round {round_id}")
-        if source == "CACHE" and confidence < configured_threshold:
+        retrieval_attempted = reason in {"NONE", "low_confidence"}
+        pattern_confidences = {}
+        for pattern, suffix in CACHING_PATTERN_SUFFIXES.items():
+            distance = number(row[f"distance_{suffix}"], f"distance_{suffix}", run_id)
+            confidence = number(row[f"confidence_{suffix}"], f"confidence_{suffix}", run_id)
+            if not 0.0 <= confidence <= 1.0 or distance < -1.0:
+                raise RuntimeError(
+                    f"{run_id}: invalid {suffix} confidence/distance in round {round_id}"
+                )
+            nearest_round_field = row[f"nearest_round_{suffix}"]
+            if distance >= 0.0 and nearest_round_field == "":
+                raise RuntimeError(f"{run_id}: nearest round missing for {suffix} in round {round_id}")
+            if distance < 0.0 and nearest_round_field != "":
+                raise RuntimeError(
+                    f"{run_id}: nearest round present without a distance for {suffix} in round {round_id}"
+                )
+            if retrieval_attempted and distance < 0.0:
+                raise RuntimeError(
+                    f"{run_id}: missing {suffix} retrieval despite attempted round {round_id}"
+                )
+            if not retrieval_attempted and distance >= 0.0:
+                raise RuntimeError(
+                    f"{run_id}: unexpected {suffix} retrieval in round {round_id} (reason={reason})"
+                )
+            pattern_confidences[pattern] = confidence
+            if distance >= 0.0:
+                distance_values[suffix].append(distance)
+
+        confidence_round = number(row["confidence_round"], "confidence_round", run_id)
+        if not 0.0 <= confidence_round <= 1.0:
+            raise RuntimeError(f"{run_id}: invalid confidence_round in round {round_id}")
+        if retrieval_attempted:
+            expected_round_confidence = min(pattern_confidences.values())
+            if not math.isclose(confidence_round, expected_round_confidence, rel_tol=1e-9, abs_tol=1e-9):
+                raise RuntimeError(
+                    f"{run_id}: confidence_round is not min(per-pattern confidence) in round {round_id}"
+                )
+        elif confidence_round != 0.0:
+            raise RuntimeError(
+                f"{run_id}: confidence_round set without an attempted retrieval in round {round_id}"
+            )
+        if source == "CACHE" and confidence_round < configured_threshold:
             raise RuntimeError(f"{run_id}: cache hit below confidence threshold in round {round_id}")
-        if reason == "low_confidence" and confidence >= configured_threshold:
+        if reason == "low_confidence" and confidence_round >= configured_threshold:
             raise RuntimeError(f"{run_id}: low-confidence fallback at/above threshold in round {round_id}")
-        if distance >= 0.0 and row["nearest_round"] == "":
-            raise RuntimeError(f"{run_id}: nearest round missing in round {round_id}")
-        if distance < 0.0 and row["nearest_round"] != "":
-            raise RuntimeError(f"{run_id}: nearest round present without a distance in round {round_id}")
-        if distance >= 0.0:
-            distance_values.append(distance)
-            confidence_values.append(confidence)
+        # No partial hits: a hit is only valid if every pattern individually
+        # cleared the threshold too (implied by confidence_round == min(...)
+        # above, checked again explicitly for a direct, readable invariant).
+        if source == "CACHE" and any(c < configured_threshold for c in pattern_confidences.values()):
+            raise RuntimeError(f"{run_id}: partial cache hit detected in round {round_id}")
+        if retrieval_attempted:
+            confidence_values.append(confidence_round)
 
     cache_hits = sum(row["decision_source"] == "CACHE" for row in decision_rows)
     llm_fallbacks = len(decision_rows) - cache_hits
+    mean_distance = {
+        suffix: statistics.mean(values) if values else 0.0
+        for suffix, values in distance_values.items()
+    }
     return {
         "adaptive_decisions": len(decision_rows),
         "cache_hits": cache_hits,
@@ -358,8 +420,10 @@ def _validate_caching_rows(
         "valid_llm_cache_insertions": sum(row["cache_updated"] == "YES" for row in decision_rows),
         "cache_hit_rate": cache_hits / len(decision_rows) if decision_rows else 0.0,
         "final_cache_size": int(number(decision_rows[-1]["cache_size_after"], "cache_size_after", run_id)),
-        "mean_cache_confidence": statistics.mean(confidence_values) if confidence_values else 0.0,
-        "mean_cache_distance": statistics.mean(distance_values) if distance_values else 0.0,
+        "mean_confidence_round": statistics.mean(confidence_values) if confidence_values else 0.0,
+        "mean_distance_cs": mean_distance["cs"],
+        "mean_distance_hdh": mean_distance["hdh"],
+        "mean_distance_mc": mean_distance["mc"],
         "total_surrogate_reasoning_time_s": sum(
             number(row["surrogate_reasoning_time_seconds"], "surrogate time", run_id)
             for row in decision_rows
@@ -574,14 +638,19 @@ def main() -> int:
     first_config = load_json(configs[args.modalities[0]])
     if str(first_config.get("adaptation", "")).lower().strip() == "caching":
         manifest.update({
+            "caching_variant": "C2 KNN Expert-Driven MAD",
             "caching_fallback": first_config.get("caching_fallback", "voting"),
             "caching_cold_start_rounds": int(
                 first_config.get("caching_cold_start_rounds", 5)
             ),
             "caching_confidence_threshold": float(
-                first_config.get("caching_confidence_threshold", 0.5)
+                first_config.get("caching_confidence_threshold", 0.667)
             ),
             "caching_feature_names": CACHING_FEATURE_NAMES,
+            "caching_retrieval": "independent k=1 per pattern (client_selector, "
+                                  "heterogeneous_data_handler, message_compressor); "
+                                  "confidence_round = min(per-pattern confidence)",
+            "caching_weighting": "fixed per-pattern domain-prior tiers, no data-driven component",
             "caching_insertion_rule": "valid LLM fallback decisions only; cache hits are never inserted",
         })
     manifest["status"] = "running"

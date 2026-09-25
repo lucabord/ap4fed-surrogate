@@ -1,4 +1,9 @@
-"""THESIS-ONLY FILE: caching policy backed by authoritative within-run LLM labels."""
+"""THESIS-ONLY FILE: caching policy backed by authoritative within-run LLM labels.
+
+C2 - KNN Expert-Driven MAD: independent per-pattern k=1 retrieval, no partial
+hits (all three patterns are reused together or none is), confidence_round
+aggregated by minimum across the three per-pattern confidences.
+"""
 
 from __future__ import annotations
 
@@ -10,22 +15,21 @@ import time
 from typing import Dict, List, Tuple
 
 from adaptation_settings import CACHING_DECISIONS_CSV_FILE
+from surrogate_caching import CachingNearestNeighbor
 
 
 class CachingAgentPolicyMixin:
     CSV_FIELDS = [
         "round", "decision_source", "fallback_reason", "fallback_strategy", "cache_updated",
-        "confidence", "distance_to_nearest", "nearest_round",
+        "confidence_round",
+        "confidence_cs", "confidence_hdh", "confidence_mc",
+        "distance_cs", "distance_hdh", "distance_mc",
+        "nearest_round_cs", "nearest_round_hdh", "nearest_round_mc",
         "cache_size_before", "cache_size_after", "cold_start_rounds", "confidence_threshold",
         "state_valid", "missing_state_features",
-        "state_mean_f1", "state_mean_training_time", "state_training_time_min", "state_training_time_max",
-        "state_mean_comm_time", "state_comm_time_min", "state_comm_time_max",
-        "state_mean_total_time_excl_agent", "state_mean_jsd",
-        "state_f1_delta", "state_training_time_delta", "state_comm_time_delta",
-        "state_total_time_delta", "state_jsd_delta",
-        "state_round_progress", "state_cs_active", "state_mc_active", "state_hdh_active",
-        "state_n_participating_clients",
-        "feature_weights",
+        *(f"state_{name}" for name in CachingNearestNeighbor.FEATURE_NAMES),
+        *(f"state_norm_{name}" for name in CachingNearestNeighbor.FEATURE_NAMES),
+        "feature_weights_cs", "feature_weights_hdh", "feature_weights_mc",
         "decision_cs", "decision_mc", "decision_hdh", "decision_selection_value",
         "surrogate_reasoning_time_seconds", "fallback_llm_time_seconds", "total_decision_time_seconds",
     ]
@@ -120,7 +124,7 @@ class CachingAgentPolicyMixin:
         surrogate = self._caching_surrogate
         fallback_strategy = self._configured_caching_fallback()
         logs: List[str] = [
-            f"[ROUND {current_round}] Caching policy executed "
+            f"[ROUND {current_round}] C2 KNN Expert-Driven MAD caching policy executed "
             f"(fallback={fallback_strategy}, K={surrogate.cold_start_rounds}, "
             f"threshold={surrogate.confidence_threshold})"
         ]
@@ -137,30 +141,48 @@ class CachingAgentPolicyMixin:
             current_pattern_state,
         )
         cache_size_before = len(surrogate.cache)
-        weights_used = surrogate.weights.copy().tolist()
-        decision = None
-        confidence = 0.0
-        used_cache = False
-        distance = -1.0
-        nearest_round = None
-        if state_vector is not None:
-            decision, confidence, used_cache, distance, nearest_round = surrogate.query(state_vector)
-        surrogate_reasoning_time = time.perf_counter() - surrogate_started
+        weights_used = {p: surrogate.weights[p].copy().tolist() for p in surrogate.PATTERNS}
 
         state_valid = state_vector is not None
+        result = surrogate.query(state_vector) if state_valid else None
+        # Normalized state for logging, computed strictly from the cache as it
+        # was before this round (never including the current state). With an
+        # empty cache the median/MAD features are undefined, so none is logged.
+        normalized_vector = None
+        if result is not None and result.query_normalized is not None:
+            normalized_vector = result.query_normalized
+        elif state_valid and cache_size_before > 0:
+            normalized_vector = surrogate.normalize_state(state_vector)
+        surrogate_reasoning_time = time.perf_counter() - surrogate_started
+
+        is_hit = False
         if not state_valid:
             fallback_reason = "missing_state_feature"
-        elif used_cache:
-            fallback_reason = "NONE"
         elif cache_size_before < surrogate.cold_start_rounds:
             fallback_reason = "cold_start"
-        else:
+        elif result.confidence_round < surrogate.confidence_threshold:
             fallback_reason = "low_confidence"
+        else:
+            fallback_reason = "NONE"
+            is_hit = True
+
+        # No partial hits: either all three patterns are reused together from
+        # their respective nearest neighbor, or none is and the full
+        # multi-agent fallback strategy decides the round.
+        decision = None
+        if is_hit:
+            decision = {}
+            for pattern in surrogate.PATTERNS:
+                nearest_decision = result.per_pattern[pattern].nearest_entry.decision
+                decision[pattern] = nearest_decision.get(pattern, "OFF")
+            if decision.get("client_selector") == "ON":
+                cs_decision = result.per_pattern["client_selector"].nearest_entry.decision
+                decision["selection_value"] = cs_decision.get("selection_value")
 
         fallback_logs: List[str] = []
         fallback_llm_time = 0.0
         cache_updated = False
-        if not used_cache:
+        if not is_hit:
             fallback_started = time.perf_counter()
             fallback_config, fallback_logs = self._run_caching_fallback(
                 fallback_strategy, base_config, current_round
@@ -171,7 +193,7 @@ class CachingAgentPolicyMixin:
         new_config, applied_decision = self._apply_caching_decision(
             base_config, decision or {}, logs
         )
-        if not used_cache and state_valid:
+        if not is_hit and state_valid:
             surrogate.add_entry(state_vector, applied_decision, current_round)
             cache_updated = True
         total_decision_time = surrogate_reasoning_time + fallback_llm_time
@@ -179,46 +201,41 @@ class CachingAgentPolicyMixin:
         cache_size_after = len(surrogate.cache)
 
         if state_valid:
-            values = dict(zip(surrogate.FEATURE_NAMES, state_vector))
-            logs.extend([
-                "[State Vector] (19 features) VALID",
-                "  Current: "
-                f"F1={values['mean_f1']:.4f}, TrainTime={values['mean_training_time']:.2f} "
-                f"[min={values['training_time_min']:.2f}, max={values['training_time_max']:.2f}], "
-                f"CommTime={values['mean_comm_time']:.2f} "
-                f"[min={values['comm_time_min']:.2f}, max={values['comm_time_max']:.2f}], "
-                f"FLTimeExclAgent={values['mean_total_time_excl_agent']:.2f}, "
-                f"MeanJSD={values['mean_jsd']:.4f}",
-                "  Deltas: "
-                f"dF1={values['f1_delta']:+.4f}, dTrain={values['training_time_delta']:+.2f}, "
-                f"dComm={values['comm_time_delta']:+.2f}, "
-                f"dFLTime={values['total_time_delta']:+.2f}, dJSD={values['jsd_delta']:+.4f}",
-                "  Context: "
-                f"Progress={values['round_progress']:.3f}, "
-                f"CS={'ON' if values['cs_active'] else 'OFF'}, "
-                f"MC={'ON' if values['mc_active'] else 'OFF'}, "
-                f"HDH={'ON' if values['hdh_active'] else 'OFF'}, "
-                f"ParticipatingClients={int(values['n_participating_clients'])}",
-            ])
+            raw = dict(zip(surrogate.FEATURE_NAMES, state_vector))
+            logs.append(
+                "[State Vector] (12 features, Expert-Driven) VALID | "
+                f"dF1={raw['f1_delta']:+.4f}, dTotalRoundTime={raw['total_round_time_delta']:+.2f}, "
+                f"dJSD={raw['jsd_delta']:+.4f}, dCommTime={raw['comm_time_delta']:+.2f} | "
+                f"F1={raw['f1']:.4f}, JSD={raw['jsd']:.4f}, "
+                f"TotalRoundTime={raw['total_round_time']:.2f}, CommTime={raw['comm_time']:.2f} | "
+                f"Progress={raw['round_progress']:.3f}, "
+                f"CS={'ON' if raw['cs_active'] else 'OFF'}, "
+                f"HDH={'ON' if raw['hdh_active'] else 'OFF'}, "
+                f"MC={'ON' if raw['mc_active'] else 'OFF'}"
+            )
+            if result is not None and result.retrieval_possible:
+                for pattern in surrogate.PATTERNS:
+                    match = result.per_pattern[pattern]
+                    logs.append(
+                        f"[Retrieval:{pattern}] nearest_round={match.nearest_entry.round_number}, "
+                        f"distance={match.distance:.4f}, confidence={match.confidence:.4f}"
+                    )
+                logs.append(
+                    f"[Confidence Round] {result.confidence_round:.4f} "
+                    f"(threshold: {surrogate.confidence_threshold})"
+                )
         else:
             logs.append(
-                f"[State Vector] (19 features) INVALID (missing={','.join(missing)})"
+                f"[State Vector] (12 features, Expert-Driven) INVALID (missing={','.join(missing)})"
             )
 
         logs.extend(fallback_logs)
         logs.extend([
             f"[Cache Size] {cache_size_after} entries "
             f"(cold_start_rounds={surrogate.cold_start_rounds})",
-            f"[Decision Source] {'CACHE' if used_cache else 'LLM_FALLBACK'}",
+            f"[Decision Source] {'CACHE' if is_hit else 'LLM_FALLBACK'}",
             f"[Fallback Reason] {fallback_reason}",
             f"[Cache Updated] {'YES' if cache_updated else 'NO'}",
-            f"[Confidence] {confidence:.4f} (threshold: {surrogate.confidence_threshold})",
-            (
-                f"[Nearest Neighbor] Round {nearest_round}, distance={distance:.4f}"
-                if nearest_round is not None and distance >= 0.0
-                else "[Nearest Neighbor] N/A"
-            ),
-            "[Feature Weights] [" + ", ".join(f"{weight:.4f}" for weight in weights_used) + "]",
             f"[Decision] CS={applied_decision['client_selector']}, "
             f"MC={applied_decision['message_compressor']}, "
             f"HDH={applied_decision['heterogeneous_data_handler']}",
@@ -227,20 +244,48 @@ class CachingAgentPolicyMixin:
             f"[Total Decision Time] {total_decision_time:.2f}s",
         ])
 
+        def pattern_value(pattern_key: str, attr: str, default):
+            if result is None or not result.retrieval_possible:
+                return default
+            return getattr(result.per_pattern[pattern_key], attr)
+
+        def nearest_round_value(pattern_key: str):
+            if result is None or not result.retrieval_possible:
+                return ""
+            entry = result.per_pattern[pattern_key].nearest_entry
+            return entry.round_number if entry is not None else ""
+
         state_columns = {f"state_{name}": "" for name in surrogate.FEATURE_NAMES}
+        state_norm_columns = {f"state_norm_{name}": "" for name in surrogate.FEATURE_NAMES}
         if state_valid:
             state_columns.update(
                 {f"state_{name}": value for name, value in zip(surrogate.FEATURE_NAMES, state_vector)}
             )
+        if normalized_vector is not None:
+            state_norm_columns.update(
+                {f"state_norm_{name}": value for name, value in zip(surrogate.FEATURE_NAMES, normalized_vector)}
+            )
+
+        confidence_round = (
+            result.confidence_round if result is not None and result.retrieval_possible else 0.0
+        )
+
         self._append_caching_csv({
             "round": current_round,
-            "decision_source": "CACHE" if used_cache else "LLM_FALLBACK",
+            "decision_source": "CACHE" if is_hit else "LLM_FALLBACK",
             "fallback_reason": fallback_reason,
             "fallback_strategy": fallback_strategy,
             "cache_updated": "YES" if cache_updated else "NO",
-            "confidence": confidence,
-            "distance_to_nearest": distance,
-            "nearest_round": nearest_round if nearest_round is not None else "",
+            "confidence_round": confidence_round,
+            "confidence_cs": pattern_value("client_selector", "confidence", 0.0),
+            "confidence_hdh": pattern_value("heterogeneous_data_handler", "confidence", 0.0),
+            "confidence_mc": pattern_value("message_compressor", "confidence", 0.0),
+            "distance_cs": pattern_value("client_selector", "distance", -1.0),
+            "distance_hdh": pattern_value("heterogeneous_data_handler", "distance", -1.0),
+            "distance_mc": pattern_value("message_compressor", "distance", -1.0),
+            "nearest_round_cs": nearest_round_value("client_selector"),
+            "nearest_round_hdh": nearest_round_value("heterogeneous_data_handler"),
+            "nearest_round_mc": nearest_round_value("message_compressor"),
             "cache_size_before": cache_size_before,
             "cache_size_after": cache_size_after,
             "cold_start_rounds": surrogate.cold_start_rounds,
@@ -248,7 +293,10 @@ class CachingAgentPolicyMixin:
             "state_valid": "true" if state_valid else "false",
             "missing_state_features": ",".join(missing),
             **state_columns,
-            "feature_weights": json.dumps(weights_used, separators=(",", ":")),
+            **state_norm_columns,
+            "feature_weights_cs": json.dumps(weights_used["client_selector"], separators=(",", ":")),
+            "feature_weights_hdh": json.dumps(weights_used["heterogeneous_data_handler"], separators=(",", ":")),
+            "feature_weights_mc": json.dumps(weights_used["message_compressor"], separators=(",", ":")),
             "decision_cs": applied_decision["client_selector"],
             "decision_mc": applied_decision["message_compressor"],
             "decision_hdh": applied_decision["heterogeneous_data_handler"],

@@ -6,7 +6,7 @@
   "adaptation": "caching",
   "caching_fallback": "role",
   "caching_cold_start_rounds": 5,
-  "caching_confidence_threshold": 0.4,
+  "caching_confidence_threshold": 0.667,
   "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
   "llm_settings": {
     "max_output_tokens": 4096,
