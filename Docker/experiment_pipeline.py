@@ -36,6 +36,7 @@ FL_METRICS = (
     "Train Loss", "Train Accuracy", "Train F1",
     "Val Loss", "Val Accuracy", "Val F1",
 )
+MODEL_RESULTS_DIR = "Qwen_32B"
 
 
 def parse_args() -> argparse.Namespace:
@@ -292,7 +293,7 @@ def main() -> int:
     args = parse_args()
     if args.runs <= 0:
         raise ValueError("--runs must be a positive integer")
-    experiment_root = args.results_repo.resolve() / "experiments" / args.experiment_id
+    experiment_root = args.results_repo.resolve() / "experiments" / MODEL_RESULTS_DIR / args.experiment_id
     experiment_exists = experiment_root.exists()
     if experiment_exists and not args.resume:
         raise FileExistsError(f"Refusing to overwrite existing experiment: {experiment_root}")

@@ -370,7 +370,7 @@ sovrascrive output esistenti.
 La pipeline scrive qui:
 
 ```text
-~/TESI/thesis-experiments/experiments/EXP003_MIXED_V6/
+~/TESI/thesis-experiments/experiments/Qwen_32B/EXP003_MIXED_V6/
 ├── manifest.json
 ├── testo/
 │   ├── run_01/
@@ -392,11 +392,11 @@ tentativi agentici falliti, troncamenti e metriche finali FL.
 
 ```bash
 cd ~/TESI/thesis-experiments
-jq . experiments/EXP003_MIXED_V6/manifest.json
-jq . experiments/EXP003_MIXED_V6/testo/average/summary.json
-jq . experiments/EXP003_MIXED_V6/immagine/average/summary.json
-find experiments/EXP003_MIXED_V6 -type f -name 'FLwithAP_agent_metrics.csv' | wc -l
-find experiments/EXP003_MIXED_V6 -type f -name 'FLwithAP_performance_metrics_round10.csv' | wc -l
+jq . experiments/Qwen_32B/EXP003_MIXED_V6/manifest.json
+jq . experiments/Qwen_32B/EXP003_MIXED_V6/testo/average/summary.json
+jq . experiments/Qwen_32B/EXP003_MIXED_V6/immagine/average/summary.json
+find experiments/Qwen_32B/EXP003_MIXED_V6 -type f -name 'FLwithAP_agent_metrics.csv' | wc -l
+find experiments/Qwen_32B/EXP003_MIXED_V6 -type f -name 'FLwithAP_performance_metrics_round10.csv' | wc -l
 ```
 
 Controlla che:
@@ -416,7 +416,7 @@ Nel repository risultati:
 ```bash
 cd ~/TESI/thesis-experiments
 git status
-git add experiments/EXP003_MIXED_V6 README.md
+git add experiments/Qwen_32B/EXP003_MIXED_V6 README.md
 git commit -m "EXP003_MIXED_V6: add text and image results"
 git push
 ```
