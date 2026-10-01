@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Run all thesis baselines with one command.
+"""Run all Qwen LLM thesis baselines with one command.
 
 The script orchestrates:
-- non-LLM baselines: never, random, expert_driven
 - LLM baselines: voting, role, debate
 
 It delegates execution to the existing baseline pipelines and writes temporary
@@ -34,7 +33,7 @@ LLM_BASELINES = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run all AP4Fed baseline campaigns.")
     parser.add_argument("--results-repo", type=Path, default=DEFAULT_RESULTS_REPO)
-    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--modalities", nargs="+", choices=MODALITIES, default=list(MODALITIES))
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -48,7 +47,7 @@ def parse_args() -> argparse.Namespace:
         "--only",
         nargs="+",
         choices=("no_llm", "debate", "role", "voting"),
-        default=("no_llm", "debate", "role", "voting"),
+        default=("debate", "role", "voting"),
         help="Subset to run.",
     )
     return parser.parse_args()
