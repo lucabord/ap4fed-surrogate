@@ -31,7 +31,7 @@ Le due modalita ufficiali sono:
 La configurazione corrente di riferimento usa:
 
 - `adaptation: voting`
-- `deepseek-ai/DeepSeek-R1-Distill-Llama-8B`
+- `Qwen/Qwen3-32B`
 - `max_output_tokens: 4096`
 - `timeout_seconds: 180`
 - `max_retries: 0`
