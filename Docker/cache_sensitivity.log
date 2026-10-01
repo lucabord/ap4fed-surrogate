@@ -1,0 +1,23 @@
+nohup: ignoring input
+
+=== Starting EXP_C1_CACHE_ROLE_T20 (fallback=role, threshold=0.20) ===
+validated testo: /home/bordinmenegale/ap4fed-surrogate/Docker/experiment_configs/caching/testo.json
+validated immagine: /home/bordinmenegale/ap4fed-surrogate/Docker/experiment_configs/caching/immagine.json
+Traceback (most recent call last):
+  File "/home/bordinmenegale/ap4fed-surrogate/Docker/experiment_pipeline.py", line 679, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/bordinmenegale/ap4fed-surrogate/Docker/experiment_pipeline.py", line 626, in main
+    run_command(
+  File "/home/bordinmenegale/ap4fed-surrogate/Docker/experiment_pipeline.py", line 153, in run_command
+    raise RuntimeError(f"Command failed ({completed.returncode}); see {log_path}")
+RuntimeError: Command failed (1); see /home/bordinmenegale/thesis-experiments/experiments/EXP_C1_CACHE_ROLE_T20/testo/.run_01.log
+Traceback (most recent call last):
+  File "/home/bordinmenegale/ap4fed-surrogate/Docker/run_cache_threshold_sensitivity.py", line 68, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/home/bordinmenegale/ap4fed-surrogate/Docker/run_cache_threshold_sensitivity.py", line 61, in main
+    subprocess.run(command, check=True, env=os.environ.copy())
+  File "/usr/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/usr/bin/python3', '/home/bordinmenegale/ap4fed-surrogate/Docker/experiment_pipeline.py', 'EXP_C1_CACHE_ROLE_T20', '--results-repo', '/home/bordinmenegale/thesis-experiments', '--config-dir', '/home/bordinmenegale/ap4fed-surrogate/Docker/experiment_configs/caching', '--runs', '10', '--modalities', 'testo', 'immagine', '--resume']' returned non-zero exit status 1.
