@@ -196,6 +196,30 @@ sudo env \
   --resume
 ```
 
+### Tutte le baseline con un comando
+
+Per eseguire le 3 baseline senza LLM e le 3 baseline LLM in sequenza:
+
+```bash
+cd ~/TESI/ap4fed-surrogate
+export HF_TOKEN="<token-hugging-face>"
+
+sudo env HF_TOKEN="$HF_TOKEN" \
+  python3 Docker/run_all_baselines.py \
+  --results-repo ~/TESI/thesis-experiments \
+  --runs 5 \
+  --modalities testo immagine
+```
+
+Lo script salva:
+
+- le baseline senza LLM in `experiments/EXP_BASELINES/EXP_BASELINES_NO_LLM/`
+- le baseline Qwen LLM in `experiments/Qwen_32B/EXP_BASELINES_LLM/EXP_BASELINES_LLM/`
+
+Puoi aggiungere `--dry-run` per controllare i percorsi senza eseguire Docker,
+`--resume` per riprendere run interrotte, oppure `--skip-build` se le immagini
+Docker sono gia aggiornate.
+
 ### LLM voting
 
 ```bash
