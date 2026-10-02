@@ -43,7 +43,7 @@ def main() -> int:
         for threshold in THRESHOLDS:
             configure(strategy, threshold)
             label = round(threshold * 100)
-            experiment_id = f"EXP_C2_KNN_EXPERT_DRIVEN_MAD_{strategy.upper()}_T{label:02d}"
+            experiment_id = f"EXP_CACHING/EXP_C2/{strategy}/EXP_C2_KNN_EXPERT_DRIVEN_MAD_{strategy.upper()}_T{label:02d}"
             command = [
                 sys.executable,
                 str(HERE / "experiment_pipeline.py"),
