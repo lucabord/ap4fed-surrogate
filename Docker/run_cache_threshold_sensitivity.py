@@ -33,7 +33,7 @@ def main() -> int:
         for threshold in THRESHOLDS:
             configure(strategy, threshold)
             label = int(threshold * 100)
-            experiment_id = f"EXP_C1_CACHE_{strategy.upper()}_T{label:02d}"
+            experiment_id = f"EXP_CACHING/EXP_C1/{strategy}/EXP_C1_CACHE_{strategy.upper()}_T{label:02d}"
             command = [
                 sys.executable,
                 str(HERE / "experiment_pipeline.py"),

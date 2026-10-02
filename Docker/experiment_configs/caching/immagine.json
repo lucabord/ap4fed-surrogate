@@ -7,13 +7,13 @@
   "caching_fallback": "debate",
   "caching_cold_start_rounds": 5,
   "caching_confidence_threshold": 0.6,
-  "LLM": "deepseek-ai/DeepSeek-R1-Distill-Llama-8B",
+  "LLM": "Qwen/Qwen3-32B",
   "llm_settings": {
     "max_output_tokens": 4096,
     "timeout_seconds": 180,
     "max_retries": 0,
-    "input_cost_per_million_usd": 0.05,
-    "output_cost_per_million_usd": 0.05
+    "input_cost_per_million_usd": 0.08,
+    "output_cost_per_million_usd": 0.25
   },
   "patterns": {
     "client_registry": {
