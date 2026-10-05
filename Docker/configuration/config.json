@@ -4,9 +4,9 @@
     "clients": 5,
     "clients_per_round": 5,
     "adaptation": "caching",
-    "caching_fallback": "debate",
+    "caching_fallback": "role",
     "caching_cold_start_rounds": 5,
-    "caching_confidence_threshold": 0.2,
+    "caching_confidence_threshold": 0.667,
     "LLM": "Qwen/Qwen3-32B",
     "llm_settings": {
         "max_output_tokens": 4096,
@@ -21,7 +21,7 @@
             "params": {}
         },
         "client_selector": {
-            "enabled": false,
+            "enabled": true,
             "params": {
                 "selection_strategy": "Resource-Based",
                 "selection_criteria": "CPU",
@@ -33,7 +33,7 @@
             "params": {}
         },
         "message_compressor": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         },
         "model_co-versioning_registry": {
@@ -45,7 +45,7 @@
             "params": {}
         },
         "heterogeneous_data_handler": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         }
     },

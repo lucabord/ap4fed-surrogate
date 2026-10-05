@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 CONFIG_DIR = HERE / "experiment_configs" / "caching"
 RESULTS_REPO = HERE.parent.parent / "thesis-experiments"
 FALLBACK_STRATEGIES = ("role", "voting", "debate")
-THRESHOLDS = (0.2,) #(0.5, 0.6, 0.667, 0.75, 0.85)
+THRESHOLDS = (0.2,0.5, 0.6, 0.667, 0.75, 0.85)
 
 
 def configure(strategy: str, threshold: float) -> None:
