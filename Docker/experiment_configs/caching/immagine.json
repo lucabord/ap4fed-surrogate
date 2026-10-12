@@ -4,9 +4,9 @@
   "clients": 5,
   "clients_per_round": 5,
   "adaptation": "caching",
-  "caching_fallback": "role",
+  "caching_fallback": "debate",
   "caching_cold_start_rounds": 5,
-  "caching_confidence_threshold": 0.667,
+  "caching_confidence_threshold": 0.85,
   "LLM": "Qwen/Qwen3-32B",
   "llm_settings": {
     "max_output_tokens": 4096,
