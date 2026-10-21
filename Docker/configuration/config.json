@@ -3,7 +3,15 @@
     "rounds": 10,
     "clients": 5,
     "clients_per_round": 5,
-    "adaptation": "voting",
+    "adaptation": "distillation",
+    "distillation_fallback": "voting",
+    "distillation_teacher_rounds": 3,
+    "distillation_uncertainty_low": 0.4,
+    "distillation_uncertainty_high": 0.6,
+    "distillation_regularization_c": 0.1,
+    "distillation_min_votes_per_class": 2,
+    "distillation_retrain_policy": "every_llm_label",
+    "distillation_feature_mode": "paper_3",
     "LLM": "Qwen/Qwen3-32B",
     "llm_settings": {
         "max_output_tokens": 4096,
@@ -18,7 +26,7 @@
             "params": {}
         },
         "client_selector": {
-            "enabled": false,
+            "enabled": true,
             "params": {
                 "selection_strategy": "Resource-Based",
                 "selection_criteria": "CPU",
@@ -30,7 +38,7 @@
             "params": {}
         },
         "message_compressor": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         },
         "model_co-versioning_registry": {
@@ -42,7 +50,7 @@
             "params": {}
         },
         "heterogeneous_data_handler": {
-            "enabled": false,
+            "enabled": true,
             "params": {}
         }
     },
@@ -54,7 +62,7 @@
             "cpu": 5,
             "ram": 2,
             "dataset": "AGNEWS",
-            "data_distribution_type": "IID",
+            "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "Same Data",
             "delay_combobox": "No",
@@ -66,9 +74,9 @@
             "cpu": 5,
             "ram": 2,
             "dataset": "AGNEWS",
-            "data_distribution_type": "IID",
+            "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
-            "data_persistence_type": "Same Data",
+            "data_persistence_type": "New Data",
             "delay_combobox": "No",
             "model": "MLP",
             "epochs": 1
@@ -78,10 +86,12 @@
             "cpu": 5,
             "ram": 2,
             "dataset": "AGNEWS",
-            "data_distribution_type": "non-IID",
+            "data_distribution_type": "IID",
             "non_iid_alpha": 0.5,
-            "data_persistence_type": "Same Data",
-            "delay_combobox": "No",
+            "data_persistence_type": "New Data",
+            "delay_combobox": "Yes",
+            "delay_min_seconds": 20,
+            "delay_max_seconds": 50,
             "model": "MLP",
             "epochs": 1
         },
@@ -92,8 +102,10 @@
             "dataset": "AGNEWS",
             "data_distribution_type": "non-IID",
             "non_iid_alpha": 0.5,
-            "data_persistence_type": "Same Data",
-            "delay_combobox": "No",
+            "data_persistence_type": "New Data",
+            "delay_combobox": "Yes",
+            "delay_min_seconds": 20,
+            "delay_max_seconds": 50,
             "model": "MLP",
             "epochs": 1
         },
@@ -102,7 +114,7 @@
             "cpu": 3,
             "ram": 2,
             "dataset": "AGNEWS",
-            "data_distribution_type": "non-IID",
+            "data_distribution_type": "IID",
             "non_iid_alpha": 0.5,
             "data_persistence_type": "Same Data",
             "delay_combobox": "No",

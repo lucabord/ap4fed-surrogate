@@ -550,7 +550,7 @@ def main() -> int:
             "code": git_provenance(HERE.parent),
             "llm": {
                 "model": first_effective_config.get("LLM"),
-                "provider": "nscale",
+                "provider": "deepinfra",
                 **(first_effective_config.get("llm_settings") or {}),
             },
         }
