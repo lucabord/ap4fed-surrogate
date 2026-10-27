@@ -57,7 +57,7 @@ def test_hf_client_returns_usage_metrics(monkeypatch):
     assert result["success"] is True
     assert result["max_output_tokens"] == 2048
     assert result["finish_reason"] == "stop"
-    assert result["provider"] == "nscale"
+    assert result["provider"] == "deepinfra"
     assert result["request_id"] == "request-1"
     assert result["timestamp_start"] <= result["timestamp_end"]
 

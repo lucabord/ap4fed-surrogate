@@ -16,7 +16,7 @@ from typing import Optional, Dict, Any, Union
 
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
 MAX_OUTPUT_TOKENS_LIMIT = 4096
-PROVIDER = "nscale"
+PROVIDER = "deepinfra"
 
 
 class HFCallError(RuntimeError):
@@ -78,11 +78,11 @@ def _sa_call_hf(
     )
 
     # call the HuggingFace API
-    url = "https://router.huggingface.co/nscale/v1/chat/completions"
+    url = "https://router.huggingface.co/v1/chat/completions"
 
-    # build the payload for the API request
+    # build the payload for the API request; the ":provider" suffix pins the router provider
     payload = {
-        "model": model,
+        "model": f"{model}:{PROVIDER}",
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_output_tokens,
     }

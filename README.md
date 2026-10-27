@@ -19,7 +19,7 @@ Ogni run avvia:
 - 1 server Flower
 - 5 client
 - 10 round FL
-- agenti LLM remoti tramite Hugging Face router / Nscale
+- agenti LLM remoti tramite Hugging Face router / DeepInfra
 
 Le due modalita ufficiali sono:
 

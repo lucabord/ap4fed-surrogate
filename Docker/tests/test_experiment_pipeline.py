@@ -52,7 +52,7 @@ def _valid_run(tmp_path):
             "Rationale Length": 10,
             "Max Output Tokens": 2048,
             "Finish Reason": "stop",
-            "Provider": "nscale",
+            "Provider": "deepinfra",
             "Request ID": f"request_{call_number}",
             "Error Type": "",
             "Error Message": "",
