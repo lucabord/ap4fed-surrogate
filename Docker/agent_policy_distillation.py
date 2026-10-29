@@ -59,36 +59,18 @@ class DistillationAgentPolicyMixin:
 
     def _distillation_teacher_signal(self, applied_decision: Dict) -> Dict:
         signal = getattr(self, "_last_distillation_teacher_signal", {}) or {}
-        raw_probabilities = signal.get("probabilities") or {}
-        raw_confidences = signal.get("confidences") or {}
-        probabilities = {}
-        confidences = {}
-        for pattern in PATTERNS:
-            hard_probability = self._label_probability(applied_decision.get(pattern, "OFF"))
-            try:
-                probability = float(raw_probabilities.get(pattern, hard_probability))
-            except (TypeError, ValueError):
-                probability = hard_probability
-            if not 0.0 <= probability <= 1.0:
-                probability = hard_probability
-            majority_label = 1.0 if probability >= 0.5 else 0.0
-            if majority_label != hard_probability:
-                probability = hard_probability
-            probabilities[pattern] = probability
-
-            try:
-                confidence = float(raw_confidences.get(pattern, max(probability, 1.0 - probability)))
-            except (TypeError, ValueError):
-                confidence = max(probability, 1.0 - probability)
-            if not 0.0 < confidence <= 1.0:
-                confidence = max(probability, 1.0 - probability)
-            confidences[pattern] = confidence
+        skip_training = bool(signal.get("skip_training", False))
+        # D uses hard labels and unit weights, including for debate.
+        probabilities = {
+            pattern: self._label_probability(applied_decision.get(pattern, "OFF"))
+            for pattern in PATTERNS
+        }
         return {
-            "status": str(signal.get("status", "hard_label")),
-            "skip_training": bool(signal.get("skip_training", False)),
+            "status": str(signal.get("status", "hard_label")) if skip_training else "hard_label",
+            "skip_training": skip_training,
             "consensus_turn": signal.get("consensus_turn", ""),
             "probabilities": probabilities,
-            "confidences": confidences,
+            "confidences": {pattern: 1.0 for pattern in PATTERNS},
         }
 
     @staticmethod

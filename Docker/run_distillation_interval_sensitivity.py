@@ -63,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     parser.add_argument(
         "--experiment-group",
-        default="EXP_DISTILLATION",
+        default="DeepSeek/EXP_DISTILLATION/D1_SENS/NO_INTUITIONS",
         help=(
             "Top-level folder under results_repo/experiments where fallback-specific "
             "distillation campaigns are stored"
