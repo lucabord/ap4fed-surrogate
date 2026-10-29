@@ -604,6 +604,14 @@ def _sa_parse_output(text: str):
         except Exception:
             pass
 
+    if "confidence" in km:
+        try:
+            confidence = float(km["confidence"])
+            if 0.0 <= confidence <= 1.0:
+                decisions["confidence"] = confidence
+        except (TypeError, ValueError):
+            pass
+
     rationale = str(km.get("rationale", "") or "").strip()
     if not rationale:
         rationale = (s.replace(last_json, "").strip() if last_json else s) or ""
