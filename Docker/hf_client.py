@@ -19,7 +19,8 @@ DEFAULT_MAX_OUTPUT_TOKENS = 2048
 MAX_OUTPUT_TOKENS_LIMIT = 20000
 
 #provider
-PROVIDER = "nscale"
+PROVIDER = "deepinfra"
+ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
 
 
 class HFCallError(RuntimeError):
@@ -80,12 +81,13 @@ def _sa_call_hf(
         maximum=600,
     )
 
-    # call the HuggingFace API
-    url = "https://router.huggingface.co/nscale/v1/chat/completions"
+    # call the HuggingFace API; the ":provider" suffix pins the inference provider
+    url = ROUTER_URL
+    routed_model = model if ":" in model else f"{model}:{PROVIDER}"
 
     # build the payload for the API request
     payload = {
-        "model": model,
+        "model": routed_model,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_output_tokens,
     }

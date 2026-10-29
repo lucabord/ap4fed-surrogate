@@ -632,7 +632,7 @@ def main() -> int:
             "code": git_provenance(HERE.parent),
             "llm": {
                 "model": load_json(configs[args.modalities[0]]).get("LLM"),
-                "provider": "nscale",
+                "provider": "deepinfra",
                 **(load_json(configs[args.modalities[0]]).get("llm_settings") or {}),
             },
         }

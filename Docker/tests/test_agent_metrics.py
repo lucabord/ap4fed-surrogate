@@ -47,9 +47,13 @@ def test_hf_client_returns_usage_metrics(monkeypatch):
             return FakeResponse()
 
     monkeypatch.setattr(hf_client.urllib.request, "Request", FakeRequest)
-    monkeypatch.setattr(hf_client.urllib.request, "urlopen", FakeUrlLib().urlopen)
+    fake_urllib = FakeUrlLib()
+    monkeypatch.setattr(hf_client.urllib.request, "urlopen", fake_urllib.urlopen)
 
     result = hf_client._sa_call_hf("model", "prompt", force_json=True, return_metadata=True)
+    assert fake_urllib.request_obj.args[0] == "https://router.huggingface.co/v1/chat/completions"
+    assert json.loads(fake_urllib.request_obj.kwargs["data"])["model"] == "model:deepinfra"
+    assert result["model"] == "model"
     assert result["content"] == '{"client_selector": "ON"}'
     assert result["usage"]["prompt_tokens"] == 123
     assert result["usage"]["completion_tokens"] == 45
@@ -57,7 +61,7 @@ def test_hf_client_returns_usage_metrics(monkeypatch):
     assert result["success"] is True
     assert result["max_output_tokens"] == 2048
     assert result["finish_reason"] == "stop"
-    assert result["provider"] == "nscale"
+    assert result["provider"] == "deepinfra"
     assert result["request_id"] == "request-1"
     assert result["timestamp_start"] <= result["timestamp_end"]
 
