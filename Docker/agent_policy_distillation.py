@@ -80,7 +80,7 @@ class DistillationAgentPolicyMixin:
                 confidence = float(raw_confidences.get(pattern, max(probability, 1.0 - probability)))
             except (TypeError, ValueError):
                 confidence = max(probability, 1.0 - probability)
-            if not 0.0 < confidence <= 1.0:
+            if not 0.0 <= confidence <= 1.0:
                 confidence = max(probability, 1.0 - probability)
             confidences[pattern] = confidence
         return {

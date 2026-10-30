@@ -1,8 +1,12 @@
 """THESIS-ONLY FILE: tests for teacher/fallback/surrogate D1 decisions."""
 
 import csv
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,6 +238,55 @@ def test_role_fallback_uses_specialist_reported_confidence():
     assert example.teacher_confidences["heterogeneous_data_handler"] == 0.83
     assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.72
     assert harness.csv_rows[0]["teacher_signal_status"] == "specialist_merge"
+
+
+@pytest.mark.parametrize("confidences", [(0.91, 0.72, 0.83), (0.0, 0.5, 1.0)])
+def test_role_json_confidences_reach_student(monkeypatch, confidences):
+    import agent_prompting
+    from agent_policy_role import RoleAgentPolicyMixin
+
+    reported = dict(zip(PATTERNS, confidences))
+
+    def role_response(*_args, role, **_kwargs):
+        decision = {pattern: "ON" if pattern == role else "OFF" for pattern in PATTERNS}
+        decision.update(selection_value=3, confidence=reported[role], rationale="Evidence")
+        return {"content": json.dumps(decision)}
+
+    # Keep the real Role policy and JSON parser; replace only external services.
+    monkeypatch.setitem(sys.modules, "adaptation", SimpleNamespace(
+        PATTERNS=PATTERNS,
+        _append_agent_log=None,
+        _sa_aggregate_round=None,
+        _sa_build_prompt=lambda *_args: "",
+        _sa_call_ollama=None,
+        _sa_call_with_retry=role_response,
+        _sa_generate_with_retry=None,
+        _sa_latest_round_csv=None,
+        _sa_mode_from_policy=None,
+        _sa_parse_output=agent_prompting._sa_parse_output,
+    ))
+    monkeypatch.setenv("AGENT_LOG_TO_FILE", "0")
+
+    class RoleHarness(Harness, RoleAgentPolicyMixin):
+        _run_distillation_fallback = DistillationAgentPolicyMixin._run_distillation_fallback
+
+        def update_json(self, _config):
+            pass
+
+        def update_config(self, _config):
+            pass
+
+    harness = RoleHarness()
+    harness.default_config["distillation_fallback"] = "role"
+    harness.sa_model = "test-model"
+    harness.sa_ollama_urls = []
+    harness._decide_distillation(_base_config(), 1)
+
+    example = harness._distillation_surrogate.examples[0]
+    assert example.teacher_confidences == {
+        pattern: max(1e-6, value) for pattern, value in reported.items()
+    }
+    assert [harness.csv_rows[0]["teacher_confidence_" + key] for key in ("cs", "mc", "hdh")] == list(confidences)
 
 
 def test_debate_no_consensus_fallback_does_not_train():
