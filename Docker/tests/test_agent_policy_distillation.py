@@ -204,36 +204,35 @@ def test_debate_fallback_trains_on_final_applied_decision_only():
     assert example.teacher_votes["heterogeneous_data_handler"] == (0,)
     assert harness.csv_rows[0]["teacher_votes_mc"] == "1"
     assert harness.csv_rows[0]["teacher_prob_mc_on"] == 1.0
-    assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.8
-    assert harness.csv_rows[0]["teacher_signal_status"] == "unanimous"
+    assert example.teacher_confidences == {pattern: 1.0 for pattern in PATTERNS}
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 1.0
+    assert harness.csv_rows[0]["teacher_signal_status"] == "hard_label"
     assert harness.csv_rows[0]["teacher_signal_consensus_turn"] == 2
 
 
-def test_voting_fallback_uses_majority_share_as_teacher_confidence():
+def test_voting_fallback_uses_hard_labels_and_unit_weights():
     harness = Harness()
     harness.default_config["distillation_fallback"] = "voting"
 
     harness._decide_distillation(_base_config(), 1)
 
     example = harness._distillation_surrogate.examples[0]
-    assert example.teacher_confidences["message_compressor"] == 2 / 3
-    assert example.teacher_probabilities["message_compressor"] == 2 / 3
-    assert harness.csv_rows[0]["teacher_confidence_mc"] == 2 / 3
-    assert harness.csv_rows[0]["teacher_signal_status"] == "majority"
+    assert example.teacher_confidences == {pattern: 1.0 for pattern in PATTERNS}
+    assert example.teacher_probabilities["message_compressor"] == 1.0
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 1.0
+    assert harness.csv_rows[0]["teacher_signal_status"] == "hard_label"
 
 
-def test_role_fallback_uses_specialist_reported_confidence():
+def test_role_fallback_ignores_specialist_confidence():
     harness = Harness()
     harness.default_config["distillation_fallback"] = "role"
 
     harness._decide_distillation(_base_config(), 1)
 
     example = harness._distillation_surrogate.examples[0]
-    assert example.teacher_confidences["client_selector"] == 0.91
-    assert example.teacher_confidences["message_compressor"] == 0.72
-    assert example.teacher_confidences["heterogeneous_data_handler"] == 0.83
-    assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.72
-    assert harness.csv_rows[0]["teacher_signal_status"] == "specialist_merge"
+    assert example.teacher_confidences == {pattern: 1.0 for pattern in PATTERNS}
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 1.0
+    assert harness.csv_rows[0]["teacher_signal_status"] == "hard_label"
 
 
 def test_debate_no_consensus_fallback_does_not_train():
