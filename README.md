@@ -156,11 +156,23 @@ decisione torna all'LLM.
 
 `distillation_fallback` accetta `voting`, `role` o `debate`.
 
-Con fallback `debate`, D1 conserva l'array dei voti validi dell'ultimo turno e
-addestra ogni classificatore sui voti individuali invece di ridurre subito il
-teacher alla sola maggioranza `0/1`. Le chiamate fallite non diventano voti
-`OFF`; se un guardrail modifica la decisione applicata, quest'ultima resta il
-target autorevole. Per gli altri fallback viene usata la decisione finale hard.
+D e D+I apprendono sempre la decisione finale applicata come etichetta hard
+per ciascun pattern. D usa peso unitario con `voting` e `role`; D+I usa invece
+la quota di voti a favore della decisione vincente con `voting` e la confidenza
+dichiarata dallo specialista con `role`.
+
+Con fallback `debate`, **sia D sia D+I** pesano ogni esempio in base al turno
+del consenso unanime: `peso = (T - t + 1) / T`, dove `T` e il massimo numero
+di turni (`DEBATE_TURNS`, default 5) e `t` il turno del consenso. Con 5 turni,
+i pesi sono rispettivamente `1.0`, `0.8`, `0.6`, `0.4`, `0.2`. Il peso vale
+per tutti e tre i pattern. I round senza consenso unanime non aggiungono esempi
+al training in nessuna delle due varianti. Un guardrail puo modificare la
+decisione applicata, che resta il target autorevole.
+
+D e D+I usano quindi la stessa regola di training con `debate`; il confronto
+tra le due varianti isola la pesatura per confidenza solo con `voting` e `role`.
+Questa regola si applica alle nuove esecuzioni; i CSV delle run gia concluse
+conservano i pesi effettivamente usati e non vengono modificati.
 
 La readiness D1 è per-pattern: dopo almeno `K` esempi, un pattern resta una
 decisione fissa conservativa finché non sono disponibili almeno
