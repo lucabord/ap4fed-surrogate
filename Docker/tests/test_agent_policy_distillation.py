@@ -383,3 +383,84 @@ def test_csv_is_written_with_exactly_the_expected_fields(tmp_path, monkeypatch):
         rows = list(reader)
     assert reader.fieldnames == harness.CSV_FIELDS
     assert set(rows[0]) == set(harness.CSV_FIELDS)
+
+
+@pytest.mark.parametrize(
+    "max_turns,consensus_turn,expected_weight",
+    [(5, 1, 1.0), (5, 2, 0.8), (5, 5, 0.2), (3, 2, 2 / 3), (5, None, None)],
+)
+def test_real_debate_consensus_weight_reaches_student_and_csv(
+    monkeypatch, max_turns, consensus_turn, expected_weight
+):
+    import agent_prompting
+    from agent_policy_debate import DebateAgentPolicyMixin
+
+    calls = []
+
+    def debate_response(*_args, role, agent_id, **_kwargs):
+        turn = int(role.rsplit("_", 1)[1])
+        calls.append((turn, agent_id))
+        agrees = consensus_turn is not None and turn >= consensus_turn
+        decision = {
+            "client_selector": "OFF",
+            "message_compressor": "ON" if agrees or agent_id != 3 else "OFF",
+            "heterogeneous_data_handler": "OFF",
+            "rationale": "Metric evidence",
+        }
+        return {"content": json.dumps(decision)}
+
+    # Run the real debate, JSON parser, distillation policy and example storage.
+    monkeypatch.setitem(sys.modules, "adaptation", SimpleNamespace(
+        PATTERNS=PATTERNS,
+        _append_agent_log=None,
+        _sa_aggregate_round=None,
+        _sa_build_prompt=lambda *_args: "",
+        _sa_call_ollama=None,
+        _sa_call_with_retry=debate_response,
+        _sa_generate_with_retry=None,
+        _sa_latest_round_csv=None,
+        _sa_mode_from_policy=None,
+        _sa_parse_output=agent_prompting._sa_parse_output,
+    ))
+    monkeypatch.setenv("AGENT_LOG_TO_FILE", "0")
+    monkeypatch.setenv("DEBATE_TURNS", str(max_turns))
+
+    class DebateHarness(Harness, DebateAgentPolicyMixin):
+        _run_distillation_fallback = DistillationAgentPolicyMixin._run_distillation_fallback
+
+        def update_json(self, _config):
+            pass
+
+        def update_config(self, _config):
+            pass
+
+    harness = DebateHarness()
+    harness.default_config["distillation_fallback"] = "debate"
+    harness.sa_model = "test-model"
+    harness.sa_ollama_urls = []
+    harness._decide_distillation(_base_config(), 1)
+
+    assert len(calls) == 3 * (consensus_turn or max_turns)
+    row = harness.csv_rows[0]
+    if consensus_turn is None:
+        assert harness._distillation_surrogate.training_example_count == 0
+        assert row["teacher_signal_status"] == "no_unanimous_consensus"
+        assert row["teacher_signal_skip_training"] == "true"
+        assert row["training_example_added"] == "false"
+        return
+
+    example = harness._distillation_surrogate.examples[0]
+    assert example.labels == {
+        "client_selector": 0,
+        "message_compressor": 1,
+        "heterogeneous_data_handler": 0,
+    }
+    assert example.teacher_confidences == {
+        pattern: expected_weight for pattern in PATTERNS
+    }
+    assert row["teacher_signal_status"] == "unanimous"
+    assert row["teacher_signal_consensus_turn"] == consensus_turn
+    assert row["training_example_added"] == "true"
+    assert [row["teacher_confidence_" + key] for key in ("cs", "mc", "hdh")] == [
+        expected_weight
+    ] * 3
