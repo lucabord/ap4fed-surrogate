@@ -51,9 +51,12 @@ provider, request ID e finish reason anche per le risposte non utilizzabili.
 ### `Docker/surrogate_distillation.py`
 
 Dataset run-local e tre pipeline `StandardScaler` + `LogisticRegression`, una
-per pattern. Con teacher debate i modelli apprendono dall'array dei voti validi
-dell'ultimo turno, senza `class_weight=balanced`; per gli altri fallback usano
-la decisione finale hard. Non vengono mai addestrati sulle proprie predizioni.
+per pattern, addestrate sulle decisioni finali hard applicate, senza
+`class_weight=balanced`. D usa peso 1 con voting e role; D+I usa la quota di
+voti per la decisione vincente o la confidenza dello specialista. Con debate,
+entrambe le varianti usano il peso `(T - t + 1) / T` del consenso unanime
+(`T`: massimo numero di turni; `t`: turno del consenso); i round senza consenso
+sono esclusi dal training. Non vengono mai addestrati sulle proprie predizioni.
 
 ### `Docker/agent_policy_distillation.py`
 
