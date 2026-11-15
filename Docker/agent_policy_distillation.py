@@ -60,28 +60,17 @@ class DistillationAgentPolicyMixin:
     def _distillation_teacher_signal(self, applied_decision: Dict) -> Dict:
         signal = getattr(self, "_last_distillation_teacher_signal", {}) or {}
         skip_training = bool(signal.get("skip_training", False))
-        # D uses hard labels; only debate retains the consensus-turn weight.
+        # D uses hard labels and unit weights, including for debate.
         probabilities = {
             pattern: self._label_probability(applied_decision.get(pattern, "OFF"))
             for pattern in PATTERNS
         }
-        confidences = {pattern: 1.0 for pattern in PATTERNS}
-        debate_teacher = self._configured_distillation_fallback() == "debate"
-        if debate_teacher and not skip_training:
-            raw_confidences = signal.get("confidences") or {}
-            for pattern in PATTERNS:
-                try:
-                    confidence = float(raw_confidences.get(pattern, 1.0))
-                except (TypeError, ValueError):
-                    confidence = 1.0
-                if 0.0 < confidence <= 1.0:
-                    confidences[pattern] = confidence
         return {
-            "status": str(signal.get("status", "hard_label")) if skip_training or debate_teacher else "hard_label",
+            "status": str(signal.get("status", "hard_label")) if skip_training else "hard_label",
             "skip_training": skip_training,
             "consensus_turn": signal.get("consensus_turn", ""),
             "probabilities": probabilities,
-            "confidences": confidences,
+            "confidences": {pattern: 1.0 for pattern in PATTERNS},
         }
 
     @staticmethod
