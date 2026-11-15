@@ -208,9 +208,9 @@ def test_debate_fallback_trains_on_final_applied_decision_only():
     assert example.teacher_votes["heterogeneous_data_handler"] == (0,)
     assert harness.csv_rows[0]["teacher_votes_mc"] == "1"
     assert harness.csv_rows[0]["teacher_prob_mc_on"] == 1.0
-    assert example.teacher_confidences == {pattern: 0.8 for pattern in PATTERNS}
-    assert harness.csv_rows[0]["teacher_confidence_mc"] == 0.8
-    assert harness.csv_rows[0]["teacher_signal_status"] == "unanimous"
+    assert example.teacher_confidences == {pattern: 1.0 for pattern in PATTERNS}
+    assert harness.csv_rows[0]["teacher_confidence_mc"] == 1.0
+    assert harness.csv_rows[0]["teacher_signal_status"] == "hard_label"
     assert harness.csv_rows[0]["teacher_signal_consensus_turn"] == 2
 
 
@@ -337,9 +337,9 @@ def test_csv_is_written_with_exactly_the_expected_fields(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "max_turns,consensus_turn,expected_weight",
-    [(5, 1, 1.0), (5, 2, 0.8), (5, 5, 0.2), (3, 2, 2 / 3), (5, None, None)],
+    [(5, 1, 1.0), (5, 2, 1.0), (5, 5, 1.0), (3, 2, 1.0), (5, None, None)],
 )
-def test_real_debate_consensus_weight_reaches_student_and_csv(
+def test_real_debate_keeps_unit_weight_after_consensus(
     monkeypatch, max_turns, consensus_turn, expected_weight
 ):
     import agent_prompting
@@ -408,7 +408,7 @@ def test_real_debate_consensus_weight_reaches_student_and_csv(
     assert example.teacher_confidences == {
         pattern: expected_weight for pattern in PATTERNS
     }
-    assert row["teacher_signal_status"] == "unanimous"
+    assert row["teacher_signal_status"] == "hard_label"
     assert row["teacher_signal_consensus_turn"] == consensus_turn
     assert row["training_example_added"] == "true"
     assert [row["teacher_confidence_" + key] for key in ("cs", "mc", "hdh")] == [

@@ -156,23 +156,24 @@ decisione torna all'LLM.
 
 `distillation_fallback` accetta `voting`, `role` o `debate`.
 
-D e D+I apprendono sempre la decisione finale applicata come etichetta hard
-per ciascun pattern. D usa peso unitario con `voting` e `role`; D+I usa invece
-la quota di voti a favore della decisione vincente con `voting` e la confidenza
-dichiarata dallo specialista con `role`.
+D e D+I apprendono la decisione finale applicata come etichetta hard
+per ciascun pattern. **D usa peso unitario con tutte le strategie**, inclusa
+`debate`. **D+I** usa la quota di voti a favore della decisione vincente con
+`voting`, la confidenza dello specialista con `role` e il turno del consenso
+con `debate`.
 
-Con fallback `debate`, **sia D sia D+I** pesano ogni esempio in base al turno
-del consenso unanime: `peso = (T - t + 1) / T`, dove `T` e il massimo numero
-di turni (`DEBATE_TURNS`, default 5) e `t` il turno del consenso. Con 5 turni,
-i pesi sono rispettivamente `1.0`, `0.8`, `0.6`, `0.4`, `0.2`. Il peso vale
-per tutti e tre i pattern. I round senza consenso unanime non aggiungono esempi
-al training in nessuna delle due varianti. Un guardrail puo modificare la
-decisione applicata, che resta il target autorevole.
+Con fallback `debate`, D+I usa `peso = (T - t + 1) / T`, dove `T` e il massimo
+numero di turni (`DEBATE_TURNS`, default 5) e `t` il turno del consenso.
+Con 5 turni i pesi sono `1.0`, `0.8`, `0.6`, `0.4`, `0.2`. D mantiene peso 1
+anche quando il consenso arriva nei turni successivi al primo.
+I round senza consenso unanime sono esclusi dal training in entrambe le
+varianti. Un guardrail puo modificare la decisione applicata, che resta il
+target autorevole.
 
-D e D+I usano quindi la stessa regola di training con `debate`; il confronto
-tra le due varianti isola la pesatura per confidenza solo con `voting` e `role`.
-Questa regola si applica alle nuove esecuzioni; i CSV delle run gia concluse
-conservano i pesi effettivamente usati e non vengono modificati.
+Il confronto D+I-D valuta la pesatura anche con Debate. Per Role cambia anche
+il prompt, che in D+I richiede una confidenza numerica. I 120 run D Debate
+a peso unitario sono recuperati dal commit risultati `14c643c80`; i CSV
+storici conservano i pesi delle rispettive esecuzioni.
 
 La readiness D1 è per-pattern: dopo almeno `K` esempi, un pattern resta una
 decisione fissa conservativa finché non sono disponibili almeno

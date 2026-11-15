@@ -12,6 +12,13 @@ nel fork sono marcati nel codice con commenti `THESIS CHANGE`; i file interament
 nuovi hanno una docstring `THESIS-ONLY FILE`. JSON non ammette commenti, quindi i
 nuovi file di configurazione sono descritti qui.
 
+## Revisione del 15 novembre 2026
+
+D usa pesi teacher unitari anche con Debate; D+I conserva il peso del
+turno del consenso. Il training esclude i round senza consenso in entrambe
+le varianti. I risultati D Debate unitari sono disponibili nella storia
+di thesis-experiments e sostituiscono la successiva campagna pesata.
+
 ## Riepilogo
 
 Le modifiche servono a:
@@ -50,13 +57,13 @@ provider, request ID e finish reason anche per le risposte non utilizzabili.
 
 ### `Docker/surrogate_distillation.py`
 
-Dataset run-local e tre pipeline `StandardScaler` + `LogisticRegression`, una
-per pattern, addestrate sulle decisioni finali hard applicate, senza
-`class_weight=balanced`. D usa peso 1 con voting e role; D+I usa la quota di
-voti per la decisione vincente o la confidenza dello specialista. Con debate,
-entrambe le varianti usano il peso `(T - t + 1) / T` del consenso unanime
-(`T`: massimo numero di turni; `t`: turno del consenso); i round senza consenso
-sono esclusi dal training. Non vengono mai addestrati sulle proprie predizioni.
+Dataset run-local e tre pipeline `StandardScaler` + `LogisticRegression`,
+una per pattern, addestrate sulle decisioni finali hard applicate, senza
+`class_weight=balanced`. D usa peso 1 con voting, role e debate. D+I usa
+la quota di maggioranza con voting, la confidenza dello specialista con role
+e `(T - t + 1) / T` con debate. In entrambe le varianti i round Debate senza
+consenso sono esclusi dal training e le predizioni dello student non sono
+aggiunte alla memoria come etichette teacher.
 
 ### `Docker/agent_policy_distillation.py`
 
