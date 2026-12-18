@@ -4,7 +4,7 @@ This repository contains the code developed for the Bordin–Menegale master's t
 
 We started from [AP4Fed](https://github.com/IvanComp/AP4Fed), a platform for running Federated Learning experiments with architectural patterns. Its agent layer can decide which patterns to turn on or off after each round. Our extension, **FLASH**, serves some of those decisions locally, using cached decisions or small learned models. When the local mechanism is not ready or confident enough, the LLM agents decide instead.
 
-The original platform and agent strategies come from AP4Fed. This work adds the handoff mechanisms, remote inference integration, experiment runners and measurements used in the thesis. [CHANGELOG.md](CHANGELOG.md) contains notes on changes to the original platform; each campaign branch keeps its own history.
+The original platform and agent strategies come from AP4Fed. This work adds the handoff mechanisms, remote inference integration, experiment runners and measurements used in the thesis.
 
 ## Code, data and analysis
 
